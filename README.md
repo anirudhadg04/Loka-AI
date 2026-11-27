@@ -86,3 +86,7 @@ A convincing end-to-end demo validates three things:
 
 - [architecture.md](architecture.md) — System architecture, component responsibilities, data models, and privacy/security boundaries.
 - [implementation.md](implementation.md) — Stage-by-stage implementation plan designed for incremental AI-assisted execution (`"Hey, do Stage X"`).
+
+## Android App (Stage 1)
+
+Open this repository's root folder in Android Studio, let Gradle sync, then run the `app` configuration on an Android 8.0+ device or emulator. The app requests microphone access the first time Push-to-Talk is used. Tap once to begin recording and tap again to stop; this stage discards the temporary audio and does not transcribe speech yet.
