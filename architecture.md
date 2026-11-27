@@ -40,7 +40,7 @@ flowchart TD
 
 ### 2.2 Speech + Intent Engine
 - **Speech Transcription:** Converts spoken audio into text.
-  - *Constraint:* If a cloud speech API is used for multilingual accuracy within the 3-day window, documentation and demo must explicitly state that transcription uses an external API rather than claiming 100% on-device speech processing.
+  - *Implementation:* Sarvam AI Saaras v4 is the sole speech-recognition provider. Transcription is performed over HTTPS; the app does not install or fall back to another voice model. The app sends only the current temporary audio clip and requires internet access.
 - **Language-Mix Detection:** Classifies the utterance style (`EN`, `HINGLISH`, `KANNADA_EN`) using lightweight token/script/keyword heuristics or model metadata so the response mirrors the user's mix.
 - **Constrained Intent Parser:** Maps the transcript strictly to a fixed set of allowed intents—never arbitrary code or shell commands:
   - `CREATE_REMINDER(title, datetime)`
@@ -57,7 +57,7 @@ flowchart TD
   1. **Reminders:** Persists reminder in local DB and schedules an Android alarm/notification (`AlarmManager` / `WorkManager`).
   2. **Notes:** Persists note text in local DB with timestamp.
   3. **Application Control:** Resolves spoken app name (e.g., `"WhatsApp"`, `"Camera"`, `"Phone"`) against installed launchable apps via `PackageManager` and fires `ACTION_MAIN` / `CATEGORY_LAUNCHER` intent.
-- **Offline Guarantee:** All three local operations work with zero internet connectivity (assuming on-device transcription or offline fallback).
+- **Offline Guarantee:** Local operations are intended to work without internet. Speech recognition itself requires internet because Sarvam AI is the only enabled provider.
 
 ### 2.4 Restricted Network Gateway
 - **Purpose:** Fetches live public information (news summaries) without exposing private user data.
