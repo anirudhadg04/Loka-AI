@@ -8,6 +8,10 @@ Prompt your AI coding assistant one stage at a time:
 
 Each stage has a **Stop & Wait Gate**. The assistant should implement only that stage, run the listed verification checks, report the results, and **wait for your approval** before starting the next stage.
 
+### Workspace & Tooling Workflow
+- **VS Code (AI Agent):** All project files, Kotlin source code, resources, and `.md` documentation are created and edited here.
+- **Android Studio (Build & Run):** Initial project/Gradle kit initialization, Gradle sync, and running/testing on the emulator or physical Android device at each **Stop & Wait Gate** are done in Android Studio (pointing to the same `Loka` directory).
+
 ---
 
 ## Day 1 (Nov 27) — Voice & Understanding

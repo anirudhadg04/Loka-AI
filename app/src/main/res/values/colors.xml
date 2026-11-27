@@ -1,0 +1,8 @@
+<resources>
+    <color name="loka_background">#F4F7FA</color>
+    <color name="loka_navy">#13243A</color>
+    <color name="loka_muted">#52647A</color>
+    <color name="loka_teal">#087E83</color>
+    <color name="loka_teal_dark">#06666B</color>
+    <color name="loka_recording">#B3261E</color>
+</resources>
