@@ -1,0 +1,172 @@
+package org.loka.lite.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class LokaEngineTest {
+
+    private val zoneId: ZoneId = ZoneId.of("Asia/Kolkata")
+    private val fixedNow: ZonedDateTime = ZonedDateTime.of(2026, 11, 27, 14, 0, 0, 0, zoneId)
+    private val fixedClock: () -> Long = { fixedNow.toInstant().toEpochMilli() }
+    private val pipeline = LokaPipeline(clock = fixedClock, zoneId = zoneId)
+
+    @Test
+    fun multilingualEquivalentRemindersProduceIdenticalIntentAndMirroredResponses() {
+        val expectedTriggerMillis = fixedNow.toLocalDate()
+            .plusDays(1)
+            .atTime(10, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        val expectedIntent = LokaIntent.CreateReminder(
+            title = "Call Mom",
+            triggerAtMillis = expectedTriggerMillis
+        )
+
+        val english = pipeline.process("Remind me to call Mom tomorrow at 10.")
+        val hinglish = pipeline.process("Kal subah 10 baje Mom ko call karne ke liye remind karna.")
+        val kannadaEnglish = pipeline.process("Naale morning 10 gantege Mom ge call maadbeku, reminder haaku.")
+
+        assertEquals(LanguageMix.ENGLISH, english.languageMix)
+        assertEquals(LanguageMix.HINGLISH, hinglish.languageMix)
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kannadaEnglish.languageMix)
+
+        assertEquals(expectedIntent, english.intent)
+        assertEquals(expectedIntent, hinglish.intent)
+        assertEquals(expectedIntent, kannadaEnglish.intent)
+
+        assertEquals(
+            "Reminder set for tomorrow at 10:00 AM to call Mom.",
+            english.formattedResponse
+        )
+        assertEquals(
+            "Theek hai, kal subah 10 baje Mom ko call karne ka reminder set kar diya hai.",
+            hinglish.formattedResponse
+        )
+        assertEquals(
+            "Aaythu, naale morning 10 gantege Mom ge call maadoke reminder set maadiddini.",
+            kannadaEnglish.formattedResponse
+        )
+    }
+
+    @Test
+    fun relativeMorningAndMinutesTimesParseCorrectly() {
+        val tomorrowSeven = fixedNow.toLocalDate().plusDays(1).atTime(7, 0).atZone(zoneId).toInstant().toEpochMilli()
+        val englishMorning = pipeline.process("Remind me to walk tomorrow morning 7")
+        assertEquals(
+            LokaIntent.CreateReminder("Walk", tomorrowSeven),
+            englishMorning.intent
+        )
+
+        val kannadaMorning = pipeline.process("Tomorrow morning 7 ge medicine thogobeku remind maadu")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kannadaMorning.languageMix)
+        assertEquals(
+            LokaIntent.CreateReminder("Medicine thogobeku", tomorrowSeven),
+            kannadaMorning.intent
+        )
+
+        val inThirtyMinutes = fixedNow.plusMinutes(30).toInstant().toEpochMilli()
+        val durationResult = pipeline.process("Remind me to check the stove in 30 minutes")
+        assertEquals(
+            LokaIntent.CreateReminder("Check the stove", inThirtyMinutes),
+            durationResult.intent
+        )
+    }
+
+    @Test
+    fun saveNoteWorksAcrossAllThreeLanguageMixes() {
+        val en = pipeline.process("Remember, buy milk and bread")
+        assertEquals(LanguageMix.ENGLISH, en.languageMix)
+        assertEquals(LokaIntent.SaveNote("Buy milk and bread"), en.intent)
+
+        val hi = pipeline.process("Note likh lo, doodh aur bread laana hai")
+        assertEquals(LanguageMix.HINGLISH, hi.languageMix)
+        assertEquals(LokaIntent.SaveNote("Doodh aur bread laana hai"), hi.intent)
+
+        val kn = pipeline.process("Note maadu, milk mattu bread tagobeku")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kn.languageMix)
+        assertEquals(LokaIntent.SaveNote("Milk mattu bread tagobeku"), kn.intent)
+    }
+
+    @Test
+    fun openAppWorksAcrossAllThreeLanguageMixes() {
+        val en = pipeline.process("Open WhatsApp")
+        assertEquals(LanguageMix.ENGLISH, en.languageMix)
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), en.intent)
+
+        val hi = pipeline.process("WhatsApp kholo")
+        assertEquals(LanguageMix.HINGLISH, hi.languageMix)
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), hi.intent)
+
+        val kn = pipeline.process("WhatsApp open maadu")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kn.languageMix)
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), kn.intent)
+    }
+
+    @Test
+    fun getNewsExtractsSanitizedQueryAcrossLanguages() {
+        val en = pipeline.process("What's happening in Bengaluru today?")
+        assertEquals(LanguageMix.ENGLISH, en.languageMix)
+        assertEquals(LokaIntent.GetNews("Bengaluru today"), en.intent)
+
+        val hi = pipeline.process("Bengaluru ki news batao")
+        assertEquals(LanguageMix.HINGLISH, hi.languageMix)
+        assertEquals(LokaIntent.GetNews("Bengaluru"), hi.intent)
+
+        val kn = pipeline.process("Ivattu Bengaluru news helu")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kn.languageMix)
+        assertEquals(LokaIntent.GetNews("Bengaluru"), kn.intent)
+    }
+
+    @Test
+    fun missingSlotsTriggerMirroredClarification() {
+        val missingTime = pipeline.process("Remind me to call Mom")
+        assertEquals(LanguageMix.ENGLISH, missingTime.languageMix)
+        assertTrue(missingTime.intent is LokaIntent.Clarify)
+
+        val missingTaskKannada = pipeline.process("Tomorrow morning 7 ge remind maadu")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, missingTaskKannada.languageMix)
+        assertTrue(missingTaskKannada.intent is LokaIntent.Clarify)
+
+        val missingAppHinglish = pipeline.process("App kholo")
+        assertEquals(LanguageMix.HINGLISH, missingAppHinglish.languageMix)
+        assertTrue(missingAppHinglish.intent is LokaIntent.Clarify)
+    }
+
+    @Test
+    fun unknownInputProducesMirroredFallback() {
+        val unknownEn = pipeline.process("Tell me a bedtime story")
+        assertEquals(LanguageMix.ENGLISH, unknownEn.languageMix)
+        assertTrue(unknownEn.intent is LokaIntent.Unknown)
+
+        val unknownKn = pipeline.process("Idhu yenu helu")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, unknownKn.languageMix)
+        assertTrue(unknownKn.intent is LokaIntent.Unknown)
+    }
+
+    @Test
+    fun sarvamCodemixNativeScriptAndLanguageHintWork() {
+        val expectedTriggerMillis = fixedNow.toLocalDate()
+            .plusDays(1)
+            .atTime(10, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        val expectedIntent = LokaIntent.CreateReminder("Call Mom", expectedTriggerMillis)
+
+        val devanagariMix = pipeline.process("कल सुबह 10 बजे Mom को call करने के लिए remind करना")
+        assertEquals(LanguageMix.HINGLISH, devanagariMix.languageMix)
+        assertEquals(expectedIntent, devanagariMix.intent)
+
+        val kannadaMix = pipeline.process("ನಾಳೆ morning 10 ಗಂಟೆಗೆ Mom ಗೆ call ಮಾಡಬೇಕು, reminder ಹಾಕು")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kannadaMix.languageMix)
+        assertEquals(expectedIntent, kannadaMix.intent)
+
+        val hinted = pipeline.process("Open WhatsApp", sttLanguageCode = "kn-IN")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, hinted.languageMix)
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), hinted.intent)
+    }
+}

@@ -87,6 +87,11 @@ A convincing end-to-end demo validates three things:
 - [architecture.md](architecture.md) — System architecture, component responsibilities, data models, and privacy/security boundaries.
 - [implementation.md](implementation.md) — Stage-by-stage implementation plan designed for incremental AI-assisted execution (`"Hey, do Stage X"`).
 
-## Android App (Stage 1)
+## Android App (Stage 2)
 
-Open this repository's root folder in Android Studio, let Gradle sync, then run the `app` configuration on an Android 8.0+ device or emulator. The app requests microphone access the first time Push-to-Talk is used. Tap once to begin recording and tap again to stop; this stage discards the temporary audio and does not transcribe speech yet.
+Open this repository's root folder in Android Studio, let Gradle sync, then run the `app` configuration on an Android 8.0+ device or emulator:
+
+- **Speech Transcription (STT):** Uses only **Sarvam AI (`saaras:v4`)** (`language_code="unknown"`, `mode="codemix"`) via a stateless HTTPS call that uploads only the ephemeral 16 kHz `.wav` clip (deleted after transcription, with zero user IDs or conversation history). Transcription requires internet access and a configured `SARVAM_API_KEY`; there is no offline speech-recognition fallback.
+- **Local setup:** Put `SARVAM_API_KEY=<your key>` in the repository-root `.env` file (gitignored), or provide it as an environment variable, then rebuild. The current Android demo embeds the key in its APK; use a backend proxy before distributing a public build.
+- **Language-Mix Detection & Intent Engine:** `LanguageMixDetector`, `RelativeTimeParser`, `IntentParser`, and `ResponseFormatter` run 100% locally on-device, supporting English, Hinglish, and Kannada-English for `CreateReminder`, `SaveNote`, `OpenApp`, `GetNews`, `Clarify`, and `Unknown`.
+- **Testing:** Run `./gradlew test` for JVM unit tests, or use Push-to-Talk in the app to view live transcripts, parsed intents, and mirrored responses.

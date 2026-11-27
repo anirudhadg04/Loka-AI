@@ -37,26 +37,30 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 ---
 
 ### Stage 2: Speech Transcription & Multilingual Intent Engine
-**Goal:** Transcribe English, Hinglish, and Kannada-English speech, detect the language mix, and extract constrained intents.
+**Goal:** Transcribe English, Hinglish, and Kannada-English speech in a 100% voice-only Push-to-Talk UI, detect the language mix, and extract constrained intents.
 
 **Tasks:**
-1. Integrate the speech-to-text provider/engine (e.g., Android `SpeechRecognizer` / Whisper-compatible or multilingual STT endpoint—document clearly whether STT runs on-device or via API).
-2. Implement `LanguageMixDetector` to classify input as `ENGLISH`, `HINGLISH`, or `KANNADA_ENGLISH`.
-3. Implement a tightly constrained `IntentParser` supporting only:
-   - `CreateReminder(title, triggerAtMillis)` (including relative times like `"tomorrow morning 7"`, `"kal subah 10 baje"`, `"naale morning 10 gantege"`).
+1. **Voice-Only PTT UI (`MainActivity`):** Keep the interface strictly voice-only (no typed-command bar), displaying the live transcript, detected language mix + parsed intent, and mirrored response.
+2. **Hybrid Stateless STT (`WavAudioRecorder`, `SarvamSpeechClient`, `SpeechToTextManager`):**
+   - **Online:** Record 16 kHz mono WAV audio and call Sarvam AI (`saaras:v4`, `language_code="unknown"`, `mode="codemix"`) over HTTPS using `BuildConfig.SARVAM_API_KEY` loaded from gitignored `.env`. Send only the ephemeral audio clip (no user IDs, notes, reminders, or history) and delete the `.wav` file immediately after transcription.
+   - **Single Provider:** Use Sarvam as the only speech-recognition provider. If offline or the API key is missing, show a clear error instead of invoking an alternate voice model.
+   - Document this online-cloud / offline-local split honestly in `README.md`.
+3. **On-Device Language-Mix Detection (`LanguageMixDetector` & `LokaPipeline`):** Classify input as `ENGLISH`, `HINGLISH`, or `KANNADA_ENGLISH` using script checks, romanized lexicons, and Sarvam's returned `language_code` hint.
+4. **Constrained Intent & Time Engine (`IntentParser` & `RelativeTimeParser`):** Support only:
+   - `CreateReminder(title, triggerAtMillis)` (relative durations and multilingual date/time phrases in both romanized and Devanagari/Kannada `codemix` scripts).
    - `SaveNote(content)`
    - `OpenApp(appQuery)`
    - `GetNews(query)`
    - `Clarify` / `Unknown`
-4. Implement `ResponseFormatter` to mirror the user's detected language mix.
-5. Add unit tests covering the 3-language equivalent reminder inputs:
+5. **Mirrored Response Formatting (`ResponseFormatter`):** Format confirmations, clarifications, and fallbacks in the user's detected language mix.
+6. **Unit Tests (`LokaEngineTest`):** Cover the 3-language equivalent reminder inputs, relative times, Devanagari/Kannada `codemix` strings, `sttLanguageCode` hints, `SaveNote`, `OpenApp`, `GetNews`, `Clarify`, and `Unknown`:
    - `"Remind me to call Mom tomorrow at 10."`
    - `"Kal subah 10 baje Mom ko call karne ke liye remind karna."`
    - `"Naale morning 10 gantege Mom ge call maadbeku, reminder haaku."`
 
 **Exit Criteria / Verification:**
-- Unit tests pass for all 3 language variants producing the same `CreateReminder` intent and mirrored confirmation text.
-- Speaking into PTT displays the transcript and parsed intent on screen.
+- `./gradlew testDebugUnitTest assembleDebug` passes with all 3 language variants (romanized and `codemix`) producing the same `CreateReminder` intent and mirrored confirmation text.
+- Speaking into Push-to-Talk on the phone displays the Sarvam transcript, detected language mix, parsed intent, and mirrored response. Offline speech recognition is unavailable by design.
 
 > **Stop & Wait Gate:** Report unit test results and live transcription/intent output. Wait for user confirmation before Stage 3.
 
