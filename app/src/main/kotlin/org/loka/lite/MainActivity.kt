@@ -2,6 +2,8 @@ package org.loka.lite
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -21,9 +23,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.loka.lite.actions.LocalActionExecutor
+import org.loka.lite.actions.WhatsAppOpenResult
 import org.loka.lite.engine.LokaIntent
 import org.loka.lite.engine.LokaPipeline
+import org.loka.lite.engine.ParsedUtterance
+import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.speech.SpeechToTextManager
+import org.loka.lite.speech.VoiceResponder
+import org.loka.lite.storage.NoteEntity
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -32,6 +40,8 @@ import java.util.Locale
 class MainActivity : Activity() {
     companion object {
         private const val MICROPHONE_PERMISSION_REQUEST = 1001
+        private const val NOTIFICATION_PERMISSION_REQUEST = 1002
+        private const val CONTACTS_PERMISSION_REQUEST = 1003
     }
 
     private enum class RecordingState { READY, LISTENING, PROCESSING }
@@ -49,14 +59,25 @@ class MainActivity : Activity() {
     private val pipeline = LokaPipeline()
     private val intentTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
 
+    private lateinit var localActionExecutor: LocalActionExecutor
     private lateinit var speechToTextManager: SpeechToTextManager
+    private lateinit var voiceResponder: VoiceResponder
     private lateinit var statusText: TextView
     private lateinit var pushToTalkButton: Button
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
-    private lateinit var sttEngineNote: TextView
+    private lateinit var notesButton: Button
     private lateinit var connectivityManager: ConnectivityManager
+    private val actionResponseFormatter = ResponseFormatter()
+    private var pendingActionSequence: ActionSequence? = null
+
+    private data class ActionSequence(
+        val utterance: ParsedUtterance,
+        val actions: List<LokaIntent>,
+        val responses: MutableList<String> = mutableListOf(),
+        var nextActionIndex: Int = 0
+    )
 
     private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = updateConnectivity()
@@ -66,6 +87,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localActionExecutor = LocalActionExecutor(applicationContext)
+        voiceResponder = VoiceResponder(applicationContext)
         window.statusBarColor = getColor(R.color.loka_navy)
         window.navigationBarColor = getColor(R.color.loka_background)
         @Suppress("DEPRECATION")
@@ -84,6 +107,7 @@ class MainActivity : Activity() {
             onRecognitionError = { message ->
                 intentSummaryText.text = "Waiting for a valid command"
                 responseText.text = message
+                voiceResponder.speak(message, isOnline = isOnline)
                 recordingState = RecordingState.READY
                 renderState()
             }
@@ -95,7 +119,6 @@ class MainActivity : Activity() {
         isOnline = hasInternetConnection()
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
         connectivityManager.registerNetworkCallback(request, connectivityCallback)
-        sttEngineNote.text = "STT: ${speechToTextManager.describeAvailability()}"
         renderState()
     }
 
@@ -103,6 +126,8 @@ class MainActivity : Activity() {
         recordingTimeoutHandler.removeCallbacks(recordingLimitRunnable)
         connectivityManager.unregisterNetworkCallback(connectivityCallback)
         speechToTextManager.destroy()
+        voiceResponder.destroy()
+        localActionExecutor.close()
         super.onDestroy()
     }
 
@@ -203,13 +228,16 @@ class MainActivity : Activity() {
         card.addView(responseText, matchWidthWrap())
         content.addView(card, matchWidthWrap())
 
-        sttEngineNote = TextView(this).apply {
-            textSize = 13f
-            setTextColor(getColor(R.color.loka_muted))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
+        notesButton = Button(this).apply {
+            text = "View saved notes"
+            textSize = 18f
+            isAllCaps = false
+            contentDescription = "View notes saved on this device"
+            setOnClickListener { showSavedNotes() }
         }
-        content.addView(sttEngineNote, matchWidthWrap())
+        content.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)).apply {
+            topMargin = dp(12)
+        })
 
         return scroll
     }
@@ -238,16 +266,27 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != MICROPHONE_PERMISSION_REQUEST) return
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            startListening()
-        } else {
-            Toast.makeText(this, "Microphone permission is needed to listen to your voice.", Toast.LENGTH_LONG).show()
-            renderState()
+        when (requestCode) {
+            MICROPHONE_PERMISSION_REQUEST -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    startListening()
+                } else {
+                    Toast.makeText(this, "Microphone permission is needed to listen to your voice.", Toast.LENGTH_LONG).show()
+                    renderState()
+                }
+            }
+            NOTIFICATION_PERMISSION_REQUEST -> onActionPermissionResult(
+                granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
+                deniedMessage = { ResponseFormatter.notificationPermissionRequired(it) }
+            )
+            CONTACTS_PERMISSION_REQUEST -> onContactsPermissionResult(
+                granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            )
         }
     }
 
     private fun startListening() {
+        voiceResponder.stop()
         recordingState = RecordingState.LISTENING
         transcriptText.text = "Listening…"
         renderState()
@@ -269,8 +308,161 @@ class MainActivity : Activity() {
         val result = pipeline.process(transcript, sttLanguageCode)
         transcriptText.text = result.originalText
         val langTag = if (sttLanguageCode != null) "${result.languageMix.displayName} ($sttLanguageCode)" else result.languageMix.displayName
-        intentSummaryText.text = "$langTag · ${describeIntent(result.intent)}"
+        intentSummaryText.text = "$langTag · ${result.intents.joinToString(" + ") { describeIntent(it) }}"
         responseText.text = result.formattedResponse
+        pendingActionSequence = ActionSequence(result, result.intents)
+        runNextAction()
+    }
+
+    private fun runNextAction() {
+        val sequence = pendingActionSequence ?: return
+        while (sequence.nextActionIndex < sequence.actions.size) {
+            val action = sequence.actions[sequence.nextActionIndex]
+            when (action) {
+                is LokaIntent.CreateReminder -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+                        return
+                    }
+                    if (!(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()) {
+                        sequence.responses += ResponseFormatter.notificationPermissionRequired(sequence.utterance.languageMix)
+                        sequence.nextActionIndex++
+                        continue
+                    }
+                }
+                is LokaIntent.SendWhatsAppMessage -> {
+                    if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
+                        return
+                    }
+                }
+                else -> Unit
+            }
+
+            sequence.responses += executeLocalAction(action, sequence.utterance.languageMix)
+            sequence.nextActionIndex++
+        }
+
+        val spokenResponse = sequence.responses.joinToString(" ")
+        responseText.text = spokenResponse
+        voiceResponder.speak(spokenResponse, sequence.utterance.languageMix, isOnline = isOnline)
+        pendingActionSequence = null
+    }
+
+    private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): String = try {
+        when (action) {
+            is LokaIntent.CreateReminder -> {
+                localActionExecutor.createReminder(action.title, action.triggerAtMillis)
+                actionResponseFormatter.format(action, languageMix)
+            }
+            is LokaIntent.SaveNote -> {
+                localActionExecutor.saveNote(action.content)
+                ResponseFormatter.noteSaved(action.content, languageMix)
+            }
+            is LokaIntent.OpenApp -> {
+                val launchedApp = localActionExecutor.launchApp(this, action.appQuery)
+                if (launchedApp == null) ResponseFormatter.appNotFound(action.appQuery, languageMix)
+                else actionResponseFormatter.format(action, languageMix)
+            }
+            is LokaIntent.SendWhatsAppMessage -> executeWhatsAppMessage(action, languageMix, canReadContacts = true)
+            is LokaIntent.GetNews,
+            is LokaIntent.Clarify,
+            is LokaIntent.Unknown -> actionResponseFormatter.format(action, languageMix)
+        }
+    } catch (_: Exception) {
+        ResponseFormatter.localActionFailed(languageMix)
+    }
+
+    private fun executeWhatsAppMessage(
+        action: LokaIntent.SendWhatsAppMessage,
+        languageMix: org.loka.lite.engine.LanguageMix,
+        canReadContacts: Boolean
+    ): String = when (localActionExecutor.openWhatsAppPrefill(this, action.contactQuery, action.message, canReadContacts)) {
+        WhatsAppOpenResult.PREFILLED_IN_WHATSAPP -> actionResponseFormatter.format(action, languageMix)
+        WhatsAppOpenResult.SHARE_SHEET -> ResponseFormatter.messageShareFallback(action.contactQuery, languageMix)
+        WhatsAppOpenResult.UNAVAILABLE -> ResponseFormatter.localActionFailed(languageMix)
+    }
+
+    private fun onActionPermissionResult(granted: Boolean, deniedMessage: (org.loka.lite.engine.LanguageMix) -> String) {
+        val sequence = pendingActionSequence ?: return
+        if (!granted) {
+            sequence.responses += deniedMessage(sequence.utterance.languageMix)
+            sequence.nextActionIndex++
+        }
+        runNextAction()
+    }
+
+    private fun onContactsPermissionResult(granted: Boolean) {
+        val sequence = pendingActionSequence ?: return
+        val messageAction = sequence.actions.getOrNull(sequence.nextActionIndex) as? LokaIntent.SendWhatsAppMessage
+            ?: return
+        if (granted) {
+            runNextAction()
+        } else {
+            sequence.responses += executeWhatsAppMessage(
+                messageAction,
+                sequence.utterance.languageMix,
+                canReadContacts = false
+            )
+            sequence.nextActionIndex++
+            runNextAction()
+        }
+    }
+
+    private fun showSavedNotes() {
+        val notes = try {
+            localActionExecutor.getNotes()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not load saved notes.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        if (notes.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Saved notes")
+                .setMessage("No notes saved yet.")
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+
+        val noteList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        notes.forEach { note -> noteList.addView(createNoteRow(note), matchWidthWrap()) }
+        val scroll = ScrollView(this).apply {
+            addView(noteList)
+            isFillViewport = false
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Saved notes (${notes.size})")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun createNoteRow(note: NoteEntity): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        row.addView(TextView(this).apply {
+            text = note.content
+            textSize = 20f
+            setTextColor(getColor(R.color.loka_navy))
+        }, matchWidthWrap())
+        row.addView(TextView(this).apply {
+            text = Instant.ofEpochMilli(note.createdAtMillis)
+                .atZone(ZoneId.systemDefault())
+                .format(intentTimeFormatter)
+            textSize = 14f
+            setTextColor(getColor(R.color.loka_muted))
+            setPadding(0, dp(4), 0, 0)
+        }, matchWidthWrap())
+        return row
     }
 
     private fun describeIntent(intent: LokaIntent): String = when (intent) {
@@ -282,6 +474,7 @@ class MainActivity : Activity() {
         }
         is LokaIntent.SaveNote -> "SaveNote(content=\"${intent.content}\")"
         is LokaIntent.OpenApp -> "OpenApp(appQuery=\"${intent.appQuery}\")"
+        is LokaIntent.SendWhatsAppMessage -> "SendWhatsAppMessage(contact=\"${intent.contactQuery}\")"
         is LokaIntent.GetNews -> "GetNews(query=\"${intent.query}\")"
         is LokaIntent.Clarify -> "Clarify"
         is LokaIntent.Unknown -> "Unknown"

@@ -33,11 +33,61 @@ class IntentParser(
         """(?i)\b(note|notes|write\s+down|jot\s+down|remember|likho|likh\s+lo|likhna|yaad\s+rakh(?:na)?|baredko|bardko|nenapittuko)\b|(?<!\p{L})(?:लिखो|लिख\s+लो|याद\s+रखना|नोट|ಬರೆದುಕೊ|ನೆನಪಿಟ್ಟುಕೊ|ನೋಟ್)(?!\p{L})"""
     )
 
+    private val whatsAppCueRegex = Regex("""(?i)whats\s*app|व्हाट्सएप|ವಾಟ್ಸಾಪ್""")
+    private val whatsAppActionRegex = Regex(
+        """(?i)\b(tell|message|text|send|say|bolo|batao|bhejo|bhejna|kalsu|kalisu|kalisi)\b|(?<!\p{L})(?:भेजो|बताओ|ಬರೆ|ಕಳುಹಿಸು|ಕಳಿಸು)(?!\p{L})"""
+    )
+    private val englishWhatsAppMessageRegex = Regex(
+        """(?is)\b(?:tell|message|text)\s+(?<contact>.+?)\s+(?:that|saying|i\s+said)\s+(?<message>.+)$"""
+    )
+    private val englishWhatsAppOnAppRegex = Regex(
+        """(?is)\b(?:tell|message|text)\s+(?<contact>.+?)\s+on\s+whats\s*app\s+(?<message>.+)$"""
+    )
+    private val englishWhatsAppSimpleRegex = Regex(
+        """(?is)\b(?:tell|message|text)\s+(?<contact>[\p{L}\p{N}._-]+)\s+(?<message>.+)$"""
+    )
+    private val sendToWhatsAppMessageRegex = Regex(
+        """(?is)\b(?:send|message|text)\s+(?:a\s+)?(?:whats\s*app\s+)?message\s+to\s+(?<contact>.+?)\s*(?:[:,;-]\s*|\s+(?:that|saying)\s+)(?<message>.+)$"""
+    )
+    private val sendToWhatsAppSimpleRegex = Regex(
+        """(?is)\b(?:send|message|text)\s+(?:a\s+)?(?:whats\s*app\s+)?message\s+to\s+(?<contact>[\p{L}\p{N}._-]+)\s+(?<message>.+)$"""
+    )
+    private val hinglishWhatsAppMessageRegexes = listOf(
+        Regex("""(?is)\bwhats\s*app\s+par\s+(?<contact>.+?)\s+ko\s+(?:bolo|batao|message\s+(?:bhejo|bhejna))\s+(?:ki\s+)?(?<message>.+)$"""),
+        Regex("""(?is)\b(?<contact>.+?)\s+ko\s+whats\s*app\s+(?:message\s+)?(?:bhejo|bhejna|bhej(?:o)?|send\s+kar(?:o)?)\s*[:,;-]?\s*(?<message>.+)$""")
+    )
+    private val kannadaWhatsAppMessageRegex = Regex(
+        """(?is)\b(?<contact>.+?)\s+ge\s+whats\s*app\s+(?:message\s+)?(?:kalsu|kalisu|kalisi|send\s+maadu|send\s+madi|maadu|madi)\s*[:,;-]?\s*(?<message>.+)$"""
+    )
+    private val compoundSeparatorRegex = Regex("""(?i)\s+(?:and\s+then|and|also|then|aur|phir|matte|mattu)\s+""")
+
+    /** Parses independent voice tasks without splitting ordinary note content such as "milk and bread". */
+    fun parseAll(text: String, languageMix: LanguageMix): List<LokaIntent> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return listOf(parse(trimmed, languageMix))
+
+        parseWhatsAppMessage(trimmed, languageMix)?.let { return listOf(it) }
+
+        for (separator in compoundSeparatorRegex.findAll(trimmed)) {
+            val firstClause = trimmed.substring(0, separator.range.first).trim()
+            val nextClause = trimmed.substring(separator.range.last + 1).trim()
+            if (firstClause.isEmpty() || nextClause.isEmpty() || !hasTaskCue(nextClause)) continue
+
+            val firstIntent = parse(firstClause, languageMix)
+            if (firstIntent !is LokaIntent.Unknown && firstIntent !is LokaIntent.Clarify) {
+                return listOf(firstIntent) + parseAll(nextClause, languageMix)
+            }
+        }
+        return listOf(parse(trimmed, languageMix))
+    }
+
     fun parse(text: String, languageMix: LanguageMix): LokaIntent {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             return LokaIntent.Unknown(ResponseFormatter.unknownFallback(languageMix))
         }
+
+        parseWhatsAppMessage(trimmed, languageMix)?.let { return it }
 
         val now = clock()
         val maybeTime = RelativeTimeParser.parse(trimmed, now, zoneId)
@@ -62,6 +112,45 @@ class IntentParser(
 
         return LokaIntent.Unknown(ResponseFormatter.unknownFallback(languageMix))
     }
+
+    private fun parseWhatsAppMessage(text: String, languageMix: LanguageMix): LokaIntent? {
+        if (!whatsAppCueRegex.containsMatchIn(text) || !whatsAppActionRegex.containsMatchIn(text)) return null
+
+        val match = sequenceOf(
+            englishWhatsAppMessageRegex.find(text),
+            englishWhatsAppOnAppRegex.find(text),
+            sendToWhatsAppMessageRegex.find(text),
+            sendToWhatsAppSimpleRegex.find(text),
+            hinglishWhatsAppMessageRegexes.firstNotNullOfOrNull { it.find(text) },
+            kannadaWhatsAppMessageRegex.find(text),
+            englishWhatsAppSimpleRegex.find(text)
+        ).filterNotNull().firstOrNull()
+
+        if (match == null) {
+            return LokaIntent.Clarify(ResponseFormatter.whatsappMessageClarification(languageMix))
+        }
+
+        val contact = match.groups["contact"]?.value
+            ?.replace(Regex("""(?i)^\s*(?:and|aur|mattu)\s+"""), "")
+            ?.replace(Regex("""(?i)\s+(?:on|in)\s+whats\s*app$"""), "")
+            ?.trim(' ', ',', '.', ':', ';', '-')
+            .orEmpty()
+        val message = match.groups["message"]?.value
+            ?.replace(Regex("""(?i)\s+(?:on|in)\s+whats\s*app$"""), "")
+            ?.trim(' ', ',', '.', ':', ';', '-')
+            .orEmpty()
+        if (contact.isEmpty() || message.isEmpty()) {
+            return LokaIntent.Clarify(ResponseFormatter.whatsappMessageClarification(languageMix))
+        }
+        return LokaIntent.SendWhatsAppMessage(contact, message)
+    }
+
+    private fun hasTaskCue(text: String): Boolean =
+        reminderCueRegex.containsMatchIn(text) ||
+            noteCueRegex.containsMatchIn(text) ||
+            openAppCueRegex.containsMatchIn(text) ||
+            newsCueRegex.containsMatchIn(text) ||
+            (whatsAppCueRegex.containsMatchIn(text) && whatsAppActionRegex.containsMatchIn(text))
 
     private fun parseReminder(
         original: String,

@@ -12,6 +12,7 @@ sealed class LokaIntent {
     data class CreateReminder(val title: String, val triggerAtMillis: Long) : LokaIntent()
     data class SaveNote(val content: String) : LokaIntent()
     data class OpenApp(val appQuery: String) : LokaIntent()
+    data class SendWhatsAppMessage(val contactQuery: String, val message: String) : LokaIntent()
     data class GetNews(val query: String) : LokaIntent()
     data class Clarify(val promptInUserMix: String) : LokaIntent()
     data class Unknown(val fallbackMessage: String) : LokaIntent()
@@ -22,5 +23,6 @@ data class ParsedUtterance(
     val originalText: String,
     val languageMix: LanguageMix,
     val intent: LokaIntent,
-    val formattedResponse: String
+    val formattedResponse: String,
+    val intents: List<LokaIntent> = listOf(intent)
 )
