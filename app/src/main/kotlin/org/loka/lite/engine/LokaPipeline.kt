@@ -22,13 +22,15 @@ class LokaPipeline(
             sttLanguageCode?.startsWith("hi", ignoreCase = true) == true -> LanguageMix.HINGLISH
             else -> LanguageMix.ENGLISH
         }
-        val intent = intentParser.parse(cleaned, mix)
-        val response = responseFormatter.format(intent, mix)
+        val intents = intentParser.parseAll(cleaned, mix)
+        val intent = intents.first()
+        val response = intents.joinToString(" ") { responseFormatter.format(it, mix) }
         return ParsedUtterance(
             originalText = cleaned,
             languageMix = mix,
             intent = intent,
-            formattedResponse = response
+            formattedResponse = response,
+            intents = intents
         )
     }
 }

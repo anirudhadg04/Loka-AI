@@ -17,7 +17,7 @@ flowchart TD
     VoiceOut --> User
 
     Engine -->|Authorized Local Intent| LocalExec["Local Executor<br/>Reminders · Notes · App Launch"]
-    LocalExec --> LocalDB[("Local Storage (Room/SQLite)<br/>Notes, Reminders, Session Log")]
+    LocalExec --> LocalDB[("Local SQLite Storage<br/>Notes and Reminders")]
     LocalExec --> AndroidOS["Android APIs<br/>AlarmManager / Notifications / PackageManager"]
 
     Engine -->|Sanitized Public Query Only| Gateway["Restricted Network Gateway<br/>Allowlisted News Sources"]
@@ -40,24 +40,26 @@ flowchart TD
 
 ### 2.2 Speech + Intent Engine
 - **Speech Transcription:** Converts spoken audio into text.
-  - *Implementation:* Sarvam AI Saaras v4 is the sole speech-recognition provider. Transcription is performed over HTTPS; the app does not install or fall back to another voice model. The app sends only the current temporary audio clip and requires internet access.
+  - *Implementation:* Online transcription uses Sarvam AI Saaras v4 over HTTPS and sends only the current temporary audio clip. Offline transcription can fall back to Android `SpeechRecognizer` with on-device recognition preferred when available.
 - **Language-Mix Detection:** Classifies the utterance style (`EN`, `HINGLISH`, `KANNADA_EN`) using lightweight token/script/keyword heuristics or model metadata so the response mirrors the user's mix.
 - **Constrained Intent Parser:** Maps the transcript strictly to a fixed set of allowed intents—never arbitrary code or shell commands:
   - `CREATE_REMINDER(title, datetime)`
   - `SAVE_NOTE(content)`
   - `OPEN_APP(appName)`
+  - `SEND_WHATSAPP_MESSAGE(contactQuery, message)` — opens a pre-filled external handoff and never sends automatically.
   - `GET_NEWS(topicOrLocation)`
   - `CLARIFY(missingField)` / `UNKNOWN()`
 
 ### 2.3 Local Executor & Storage
-- **Lightweight Local Database (Room / SQLite):**
+- **Lightweight Local Database (SQLite):**
   - Stores `Note` and `Reminder` records locally on the device.
   - Stores local conversation history for on-device context (never transmitted to the Network Gateway).
 - **Authorized Device Operations (Strictly 3):**
-  1. **Reminders:** Persists reminder in local DB and schedules an Android alarm/notification (`AlarmManager` / `WorkManager`).
+  1. **Reminders:** Persists reminder in local DB and schedules a local notification with `AlarmManager`.
   2. **Notes:** Persists note text in local DB with timestamp.
   3. **Application Control:** Resolves spoken app name (e.g., `"WhatsApp"`, `"Camera"`, `"Phone"`) against installed launchable apps via `PackageManager` and fires `ACTION_MAIN` / `CATEGORY_LAUNCHER` intent.
-- **Offline Guarantee:** Local operations are intended to work without internet. Speech recognition itself requires internet because Sarvam AI is the only enabled provider.
+  4. **WhatsApp Message Draft:** Requests contacts access only for this intent, looks up the recipient locally, and opens a pre-filled `wa.me` link or the Android share sheet. The user reviews and sends the message.
+- **Offline Behavior:** Saved notes remain readable and already scheduled reminders remain local. Creating new voice-driven actions requires internet because Sarvam AI is the only enabled speech-recognition provider.
 
 ### 2.4 Restricted Network Gateway
 - **Purpose:** Fetches live public information (news summaries) without exposing private user data.

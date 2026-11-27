@@ -169,4 +169,49 @@ class LokaEngineTest {
         assertEquals(LanguageMix.KANNADA_ENGLISH, hinted.languageMix)
         assertEquals(LokaIntent.OpenApp("WhatsApp"), hinted.intent)
     }
+
+    @Test
+    fun compoundEnglishAndHinglishCommandsProduceOrderedIntentsAndResponses() {
+        val english = pipeline.process("Remember buy milk and remind me at 7 to call Mom")
+        assertEquals(LanguageMix.ENGLISH, english.languageMix)
+        assertEquals(LokaIntent.SaveNote("Buy milk"), english.intents[0])
+        assertTrue(english.intents[1] is LokaIntent.CreateReminder)
+        assertEquals("Call Mom", (english.intents[1] as LokaIntent.CreateReminder).title)
+        assertTrue(english.formattedResponse.contains("Note saved"))
+        assertTrue(english.formattedResponse.contains("Reminder set"))
+
+        val hinglish = pipeline.process("Note doodh laana hai aur kal 10 baje Mom ko call remind karna")
+        assertEquals(LanguageMix.HINGLISH, hinglish.languageMix)
+        assertEquals(LokaIntent.SaveNote("Doodh laana hai"), hinglish.intents[0])
+        assertTrue(hinglish.intents[1] is LokaIntent.CreateReminder)
+        assertEquals("Call Mom", (hinglish.intents[1] as LokaIntent.CreateReminder).title)
+        assertTrue(hinglish.formattedResponse.contains("reminder set"))
+    }
+
+    @Test
+    fun whatsAppMessageCommandsParseForEnglishHinglishAndKannadaEnglish() {
+        val english = pipeline.process("Open WhatsApp and tell Amma I said Hi")
+        assertEquals(LanguageMix.ENGLISH, english.languageMix)
+        assertEquals(LokaIntent.SendWhatsAppMessage("Amma", "Hi"), english.intent)
+
+        val hinglish = pipeline.process("WhatsApp par Amma ko bolo ki kal main late hoon")
+        assertEquals(LanguageMix.HINGLISH, hinglish.languageMix)
+        assertEquals(LokaIntent.SendWhatsAppMessage("Amma", "kal main late hoon"), hinglish.intent)
+
+        val kannada = pipeline.process("Amma ge WhatsApp message kalsu: naanu late agtini")
+        assertEquals(LanguageMix.KANNADA_ENGLISH, kannada.languageMix)
+        assertEquals(LokaIntent.SendWhatsAppMessage("Amma", "naanu late agtini"), kannada.intent)
+    }
+
+    @Test
+    fun naturalWhatsAppPhrasingWorksWithoutConnectorsOrPunctuation() {
+        val simpleTell = pipeline.process("Open WhatsApp tell Amma hello")
+        assertEquals(LokaIntent.SendWhatsAppMessage("Amma", "hello"), simpleTell.intent)
+
+        val onWhatsApp = pipeline.process("Message Amma on WhatsApp I am coming")
+        assertEquals(LokaIntent.SendWhatsAppMessage("Amma", "I am coming"), onWhatsApp.intent)
+
+        val sendTo = pipeline.process("Send a WhatsApp message to Rahul I reached home")
+        assertEquals(LokaIntent.SendWhatsAppMessage("Rahul", "I reached home"), sendTo.intent)
+    }
 }

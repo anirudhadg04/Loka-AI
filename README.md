@@ -25,13 +25,14 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite acc
 
 ## MVP Scope (3-Day Build)
 
-LOKA Lite focuses on **four core capabilities**, all supporting voice-based clarification and confirmation:
+LOKA Lite focuses on **five core capabilities**, all supporting voice-based clarification and confirmation:
 
 | Feature | Example Voice Instruction | Actual Result |
 | :--- | :--- | :--- |
 | **Reminders** | *"Tomorrow morning 7 ge remind maadu"* | Creates a scheduled local reminder |
 | **Notes** | *"Remember, buy milk and bread"* | Saves a local note |
 | **Application Control** | *"Open WhatsApp"* | Launches the installed application |
+| **WhatsApp Message Draft** | *"Open WhatsApp and tell Amma I said Hi"* | Opens a pre-filled chat for review; LOKA never sends the message |
 | **Live Information** | *"What's happening in Bengaluru today?"* | Retrieves news via a restricted gateway and reads a summary |
 
 ---
@@ -46,7 +47,7 @@ To ensure a reliable, demonstrable Android prototype in 3 days, the full OS-leve
 | Android + iOS | **Android only (Kotlin)** | Single native platform for reliable device intents and alarms |
 | Complete root access | **Remove** | Unnecessary risk; standard Android intents and APIs suffice |
 | Arbitrary shell execution | **Remove** | Enforces strict security and least-privilege boundaries |
-| Multiple device operations | **Limit to 3 local ops + 1 news op** | Reminders, notes, app launch, and restricted live news |
+| Multiple device operations | **Limit to 4 local ops + 1 news op** | Reminders, notes, app launch, WhatsApp message drafts, and restricted live news |
 | Fully local LLM | **Defer** | Use a lightweight, tightly constrained intent parser first |
 | Advanced autonomous agents | **Defer** | Direct intent-to-action execution with voice confirmation |
 | Local conversation storage | **Keep** | Private notes, reminders, and history stay on-device |
@@ -75,7 +76,8 @@ A convincing end-to-end demo validates three things:
    - **Kannada-English:** *"Naale morning 10 gantege Mom ge call maadbeku, reminder haaku."*
    - *Result:* All three create the exact same scheduled reminder and confirm in the user's language mix.
 2. **Offline Resilience:**
-   - Disconnect the internet. Creating reminders and saving/reading notes continue to work normally.
+   - Disconnect the internet. Previously saved notes remain viewable and already scheduled reminders still use local alarms.
+   - Sarvam AI is used online. Offline, Android `SpeechRecognizer` is asked to prefer on-device recognition; availability depends on the device's speech service and installed language data.
 3. **Demonstrable Privacy Boundary:**
    - Reconnect the internet and ask for live news.
    - Show that the **Network Gateway** receives *only* the sanitized news query—never the private conversation, notes, or reminders preceding it.
@@ -87,11 +89,14 @@ A convincing end-to-end demo validates three things:
 - [architecture.md](architecture.md) — System architecture, component responsibilities, data models, and privacy/security boundaries.
 - [implementation.md](implementation.md) — Stage-by-stage implementation plan designed for incremental AI-assisted execution (`"Hey, do Stage X"`).
 
-## Android App (Stage 2)
+## Android App (Stage 3)
 
 Open this repository's root folder in Android Studio, let Gradle sync, then run the `app` configuration on an Android 8.0+ device or emulator:
 
-- **Speech Transcription (STT):** Uses only **Sarvam AI (`saaras:v4`)** (`language_code="unknown"`, `mode="codemix"`) via a stateless HTTPS call that uploads only the ephemeral 16 kHz `.wav` clip (deleted after transcription, with zero user IDs or conversation history). Transcription requires internet access and a configured `SARVAM_API_KEY`; there is no offline speech-recognition fallback.
+- **Speech Transcription (STT):** Online speech uses **Sarvam AI (`saaras:v4`)** (`language_code="unknown"`, `mode="codemix"`) via a stateless HTTPS call that uploads only the ephemeral 16 kHz `.wav` clip (deleted after transcription, with zero user IDs or conversation history). Offline speech uses Android `SpeechRecognizer` with on-device recognition preferred; that fallback depends on device support and installed language data.
 - **Local setup:** Put `SARVAM_API_KEY=<your key>` in the repository-root `.env` file (gitignored), or provide it as an environment variable, then rebuild. The current Android demo embeds the key in its APK; use a backend proxy before distributing a public build.
-- **Language-Mix Detection & Intent Engine:** `LanguageMixDetector`, `RelativeTimeParser`, `IntentParser`, and `ResponseFormatter` run 100% locally on-device, supporting English, Hinglish, and Kannada-English for `CreateReminder`, `SaveNote`, `OpenApp`, `GetNews`, `Clarify`, and `Unknown`.
+- **Language-Mix Detection & Intent Engine:** `LanguageMixDetector`, `RelativeTimeParser`, `IntentParser`, and `ResponseFormatter` run locally on-device, support English, Hinglish, and Kannada-English, and execute compound commands in order.
+- **Local actions:** Notes and reminders are stored in the app's private SQLite database. Reminders use local alarms and notifications; Android may delay inexact alarms under battery restrictions. App opening searches installed launcher apps dynamically, with common aliases and typo tolerance. A **View saved notes** button displays notes kept on the device.
+- **WhatsApp drafts:** `SendWhatsAppMessage` requests `READ_CONTACTS` only when triggered, then opens a pre-filled `wa.me` link if it finds a number and WhatsApp; otherwise it opens Android's share sheet. The user reviews and sends the message in the external app. LOKA never sends it automatically.
+- **Permissions:** Microphone for PTT, notifications when creating reminders, and contacts only for WhatsApp drafts.
 - **Testing:** Run `./gradlew test` for JVM unit tests, or use Push-to-Talk in the app to view live transcripts, parsed intents, and mirrored responses.

@@ -23,6 +23,7 @@ class ResponseFormatter(
         is LokaIntent.CreateReminder -> formatReminder(intent, languageMix)
         is LokaIntent.SaveNote -> formatNote(intent, languageMix)
         is LokaIntent.OpenApp -> formatOpenApp(intent, languageMix)
+        is LokaIntent.SendWhatsAppMessage -> formatWhatsAppMessage(intent, languageMix)
         is LokaIntent.GetNews -> formatNews(intent, languageMix)
         is LokaIntent.Clarify -> intent.promptInUserMix
         is LokaIntent.Unknown -> intent.fallbackMessage
@@ -45,15 +46,21 @@ class ResponseFormatter(
     }
 
     private fun formatNote(intent: LokaIntent.SaveNote, mix: LanguageMix): String = when (mix) {
-        LanguageMix.ENGLISH -> "Got it. Note ready to save: \"${intent.content}\"."
-        LanguageMix.HINGLISH -> "Theek hai, yeh note save kar raha hoon: \"${intent.content}\"."
-        LanguageMix.KANNADA_ENGLISH -> "Aaythu, ee note save maaduttini: \"${intent.content}\"."
+        LanguageMix.ENGLISH -> "Note saved: \"${intent.content}\"."
+        LanguageMix.HINGLISH -> "Theek hai, note save kar diya: \"${intent.content}\"."
+        LanguageMix.KANNADA_ENGLISH -> "Aaythu, note save maadiddini: \"${intent.content}\"."
     }
 
     private fun formatOpenApp(intent: LokaIntent.OpenApp, mix: LanguageMix): String = when (mix) {
         LanguageMix.ENGLISH -> "Opening ${intent.appQuery}."
         LanguageMix.HINGLISH -> "Theek hai, ${intent.appQuery} khol raha hoon."
         LanguageMix.KANNADA_ENGLISH -> "Aaythu, ${intent.appQuery} open maaduttini."
+    }
+
+    private fun formatWhatsAppMessage(intent: LokaIntent.SendWhatsAppMessage, mix: LanguageMix): String = when (mix) {
+        LanguageMix.ENGLISH -> "Opening a pre-filled WhatsApp message for ${intent.contactQuery}. Review it before sending."
+        LanguageMix.HINGLISH -> "${intent.contactQuery} ke liye WhatsApp message ready hai. Bhejne se pehle review kijiye."
+        LanguageMix.KANNADA_ENGLISH -> "${intent.contactQuery} ge WhatsApp message ready ide. Send maaduva modalu review maadi."
     }
 
     private fun formatNews(intent: LokaIntent.GetNews, mix: LanguageMix): String = when (mix) {
@@ -136,6 +143,48 @@ class ResponseFormatter(
         text.trim().replaceFirstChar { if (it.isUpperCase()) it.lowercase(Locale.ENGLISH) else it.toString() }
 
     companion object {
+        fun noteSaved(content: String, mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Note saved: \"$content\"."
+            LanguageMix.HINGLISH -> "Theek hai, note save kar diya: \"$content\"."
+            LanguageMix.KANNADA_ENGLISH -> "Aaythu, note save maadiddini: \"$content\"."
+        }
+
+        fun appNotFound(appName: String, mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "I couldn't find the $appName app on this device."
+            LanguageMix.HINGLISH -> "$appName app is device par nahi mila."
+            LanguageMix.KANNADA_ENGLISH -> "Ee device alli $appName app sigalilla."
+        }
+
+        fun messageShareFallback(contact: String, mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Choose an app to share the pre-filled message for $contact. Review it before sending."
+            LanguageMix.HINGLISH -> "$contact ke liye pre-filled message share karne ke liye app chuniye. Bhejne se pehle review kijiye."
+            LanguageMix.KANNADA_ENGLISH -> "$contact ge pre-filled message share maadalu app select maadi. Send maaduva modalu review maadi."
+        }
+
+        fun whatsappMessageClarification(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Who should I message, and what should the message say?"
+            LanguageMix.HINGLISH -> "Kise message bhejna hai, aur message mein kya likhna hai?"
+            LanguageMix.KANNADA_ENGLISH -> "Yaarige message kalisabeku, message alli yenu helabeku?"
+        }
+
+        fun contactsPermissionRequired(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Allow contact access to look up the recipient. You can still choose an app to share the message."
+            LanguageMix.HINGLISH -> "Recipient dhoondhne ke liye contacts allow kijiye, ya message share karne ke liye app chuniye."
+            LanguageMix.KANNADA_ENGLISH -> "Recipient hudukalu contacts allow maadi, athava message share maadalu app select maadi."
+        }
+
+        fun notificationPermissionRequired(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Allow notifications to set this reminder."
+            LanguageMix.HINGLISH -> "Reminder set karne ke liye notifications allow kijiye."
+            LanguageMix.KANNADA_ENGLISH -> "Reminder set maadalu notifications allow maadi."
+        }
+
+        fun localActionFailed(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "I couldn't complete that action. Please try again."
+            LanguageMix.HINGLISH -> "Yeh action nahi ho paaya. Please phir se try kijiye."
+            LanguageMix.KANNADA_ENGLISH -> "Ee action maadakke aagalilla. Matte try maadi."
+        }
+
         fun clarifyReminderTime(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "What time should I set the reminder for?"
             LanguageMix.HINGLISH -> "Kis time ke liye reminder set karna hai?"

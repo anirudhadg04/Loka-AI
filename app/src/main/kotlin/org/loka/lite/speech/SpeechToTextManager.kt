@@ -1,14 +1,20 @@
 package org.loka.lite.speech
 
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import org.loka.lite.BuildConfig
 import java.util.concurrent.Executors
 
 /** Push-to-talk transcription using Sarvam AI Saaras v4 as the only speech recognizer. */
 class SpeechToTextManager(
-    context: Context,
+    private val context: Context,
     private val onPartialTranscript: (String) -> Unit,
     private val onFinalTranscript: (String, String?) -> Unit,
     private val onRecognitionError: (String) -> Unit
@@ -22,17 +28,25 @@ class SpeechToTextManager(
 
     private var awaitingResult = false
     private var activeRecording = false
+    private var activeSarvamSession = false
+    private var recognizer: SpeechRecognizer? = null
 
-    fun isAvailable(): Boolean = sarvamClient != null
+    fun isAvailable(): Boolean = sarvamClient != null || SpeechRecognizer.isRecognitionAvailable(context)
 
     fun describeAvailability(): String = if (isAvailable()) {
-        "Sarvam AI Saaras v4 · online only"
+        if (sarvamClient != null) "Sarvam AI Saaras v4 · Android offline fallback"
+        else "Sarvam API key missing · Android offline fallback"
     } else {
-        "Sarvam AI API key is not configured"
+        "Speech recognition is unavailable on this device"
     }
 
     fun startListening(isOnline: Boolean) {
         if (awaitingResult) return
+
+        if (!isOnline) {
+            startAndroidRecognizer(preferOffline = true)
+            return
+        }
 
         val client = sarvamClient
         if (client == null) {
@@ -49,14 +63,27 @@ class SpeechToTextManager(
         }
 
         activeRecording = true
+        activeSarvamSession = true
         awaitingResult = true
         onPartialTranscript("Listening for Sarvam AI…")
     }
 
     fun stopListening() {
-        if (!awaitingResult || !activeRecording) return
+        if (!awaitingResult) return
+
+        if (!activeSarvamSession) {
+            try {
+                recognizer?.stopListening()
+            } catch (_: Exception) {
+                awaitingResult = false
+                onRecognitionError("Could not finish listening. Please try again.")
+            }
+            return
+        }
+        if (!activeRecording) return
 
         activeRecording = false
+        activeSarvamSession = false
         val wavFile = wavRecorder.stopAndWriteWav()
         if (wavFile == null) {
             awaitingResult = false
@@ -104,7 +131,101 @@ class SpeechToTextManager(
     fun destroy() {
         awaitingResult = false
         activeRecording = false
+        activeSarvamSession = false
         wavRecorder.cancel()
         networkExecutor.shutdownNow()
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
+    }
+
+    private fun startAndroidRecognizer(preferOffline: Boolean) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            onRecognitionError("Offline speech recognition is not available on this device.")
+            return
+        }
+
+        try {
+            if (recognizer == null) {
+                recognizer = if (
+                    preferOffline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+                ) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(context)
+                }.apply { setRecognitionListener(listener) }
+            }
+
+            awaitingResult = true
+            activeRecording = false
+            activeSarvamSession = false
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        arrayListOf("en-IN", "hi-IN", "kn-IN")
+                    )
+                }
+            }
+            recognizer?.startListening(intent)
+        } catch (_: Exception) {
+            awaitingResult = false
+            onRecognitionError("Could not start offline speech recognition. Please try again.")
+        }
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+        override fun onEndOfSpeech() = Unit
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!awaitingResult) return
+            val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()?.trim()
+            if (!partial.isNullOrEmpty()) onPartialTranscript(partial)
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!awaitingResult) return
+            awaitingResult = false
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+                .orEmpty()
+            val detectedLanguage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+            } else null
+            val transcript = matches.firstOrNull()
+            if (transcript.isNullOrBlank()) {
+                onRecognitionError("I didn't catch anything. Tap to talk and try again.")
+            } else {
+                onFinalTranscript(transcript, detectedLanguage)
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (!awaitingResult) return
+            awaitingResult = false
+            onRecognitionError(when (error) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is needed to listen."
+                SpeechRecognizer.ERROR_NO_MATCH -> "I couldn't hear a clear command. Tap to try again."
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap to talk when you're ready."
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    "Offline speech recognition failed. Reconnect and use Sarvam AI, or try again."
+                else -> "Speech recognition failed (code $error). Please try again."
+            })
+        }
     }
 }
