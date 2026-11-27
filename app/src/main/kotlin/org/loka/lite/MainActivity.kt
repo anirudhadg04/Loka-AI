@@ -23,12 +23,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.loka.lite.BuildConfig
 import org.loka.lite.actions.LocalActionExecutor
 import org.loka.lite.actions.WhatsAppOpenResult
+import org.loka.lite.engine.DynamicNluRouter
 import org.loka.lite.engine.LokaIntent
 import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.ParsedUtterance
 import org.loka.lite.engine.ResponseFormatter
+import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.speech.SpeechToTextManager
 import org.loka.lite.speech.VoiceResponder
 import org.loka.lite.storage.NoteEntity
@@ -36,6 +39,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     companion object {
@@ -57,6 +61,11 @@ class MainActivity : Activity() {
     }
 
     private val pipeline = LokaPipeline()
+    private val nluRouter = DynamicNluRouter(
+        localPipeline = pipeline,
+        remoteClient = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let(::SarvamNluClient)
+    )
+    private val nluExecutor = Executors.newSingleThreadExecutor()
     private val intentTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
 
     private lateinit var localActionExecutor: LocalActionExecutor
@@ -75,9 +84,13 @@ class MainActivity : Activity() {
     private data class ActionSequence(
         val utterance: ParsedUtterance,
         val actions: List<LokaIntent>,
+        val preferredReply: String?,
         val responses: MutableList<String> = mutableListOf(),
-        var nextActionIndex: Int = 0
+        var nextActionIndex: Int = 0,
+        var allActionsSucceeded: Boolean = true
     )
+
+    private data class ActionResult(val response: String, val succeeded: Boolean)
 
     private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = updateConnectivity()
@@ -101,8 +114,6 @@ class MainActivity : Activity() {
             },
             onFinalTranscript = { finalTranscript, detectedLangCode ->
                 handleTranscript(finalTranscript, detectedLangCode)
-                recordingState = RecordingState.READY
-                renderState()
             },
             onRecognitionError = { message ->
                 intentSummaryText.text = "Waiting for a valid command"
@@ -127,6 +138,7 @@ class MainActivity : Activity() {
         connectivityManager.unregisterNetworkCallback(connectivityCallback)
         speechToTextManager.destroy()
         voiceResponder.destroy()
+        nluExecutor.shutdownNow()
         localActionExecutor.close()
         super.onDestroy()
     }
@@ -305,12 +317,29 @@ class MainActivity : Activity() {
     }
 
     private fun handleTranscript(transcript: String, sttLanguageCode: String? = null) {
-        val result = pipeline.process(transcript, sttLanguageCode)
+        transcriptText.text = transcript
+        intentSummaryText.text = "Understanding your voice command…"
+        responseText.text = ""
+        recordingState = RecordingState.PROCESSING
+        renderState()
+        val onlineAtRequest = isOnline
+        nluExecutor.execute {
+            val result = nluRouter.process(transcript, sttLanguageCode, isOnline = onlineAtRequest)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                recordingState = RecordingState.READY
+                applyParsedUtterance(result, sttLanguageCode)
+                renderState()
+            }
+        }
+    }
+
+    private fun applyParsedUtterance(result: ParsedUtterance, sttLanguageCode: String?) {
         transcriptText.text = result.originalText
         val langTag = if (sttLanguageCode != null) "${result.languageMix.displayName} ($sttLanguageCode)" else result.languageMix.displayName
         intentSummaryText.text = "$langTag · ${result.intents.joinToString(" + ") { describeIntent(it) }}"
         responseText.text = result.formattedResponse
-        pendingActionSequence = ActionSequence(result, result.intents)
+        pendingActionSequence = ActionSequence(result, result.intents, result.assistantReply)
         runNextAction()
     }
 
@@ -328,6 +357,7 @@ class MainActivity : Activity() {
                     }
                     if (!(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()) {
                         sequence.responses += ResponseFormatter.notificationPermissionRequired(sequence.utterance.languageMix)
+                        sequence.allActionsSucceeded = false
                         sequence.nextActionIndex++
                         continue
                     }
@@ -341,54 +371,67 @@ class MainActivity : Activity() {
                 else -> Unit
             }
 
-            sequence.responses += executeLocalAction(action, sequence.utterance.languageMix)
+            val actionResult = executeLocalAction(action, sequence.utterance.languageMix)
+            sequence.responses += actionResult.response
+            sequence.allActionsSucceeded = sequence.allActionsSucceeded && actionResult.succeeded
             sequence.nextActionIndex++
         }
 
-        val spokenResponse = sequence.responses.joinToString(" ")
+        val spokenResponse = if (sequence.allActionsSucceeded && sequence.preferredReply != null) {
+            sequence.preferredReply
+        } else {
+            sequence.responses.joinToString(" ")
+        }
         responseText.text = spokenResponse
         voiceResponder.speak(spokenResponse, sequence.utterance.languageMix, isOnline = isOnline)
         pendingActionSequence = null
     }
 
-    private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): String = try {
+    private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): ActionResult = try {
         when (action) {
             is LokaIntent.CreateReminder -> {
                 localActionExecutor.createReminder(action.title, action.triggerAtMillis)
-                actionResponseFormatter.format(action, languageMix)
+                ActionResult(actionResponseFormatter.format(action, languageMix), true)
             }
             is LokaIntent.SaveNote -> {
                 localActionExecutor.saveNote(action.content)
-                ResponseFormatter.noteSaved(action.content, languageMix)
+                ActionResult(ResponseFormatter.noteSaved(action.content, languageMix), true)
             }
             is LokaIntent.OpenApp -> {
                 val launchedApp = localActionExecutor.launchApp(this, action.appQuery)
-                if (launchedApp == null) ResponseFormatter.appNotFound(action.appQuery, languageMix)
-                else actionResponseFormatter.format(action, languageMix)
+                if (launchedApp == null) ActionResult(ResponseFormatter.appNotFound(action.appQuery, languageMix), false)
+                else ActionResult(actionResponseFormatter.format(action, languageMix), true)
             }
             is LokaIntent.SendWhatsAppMessage -> executeWhatsAppMessage(action, languageMix, canReadContacts = true)
+            is LokaIntent.OpenMaps -> if (localActionExecutor.openMaps(this, action.query)) {
+                ActionResult(actionResponseFormatter.format(action, languageMix), true)
+            } else {
+                ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
+            }
+            is LokaIntent.DirectAnswer -> ActionResult(action.reply, true)
             is LokaIntent.GetNews,
             is LokaIntent.Clarify,
-            is LokaIntent.Unknown -> actionResponseFormatter.format(action, languageMix)
+            is LokaIntent.Unknown -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
         }
     } catch (_: Exception) {
-        ResponseFormatter.localActionFailed(languageMix)
+        ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
     }
 
     private fun executeWhatsAppMessage(
         action: LokaIntent.SendWhatsAppMessage,
         languageMix: org.loka.lite.engine.LanguageMix,
         canReadContacts: Boolean
-    ): String = when (localActionExecutor.openWhatsAppPrefill(this, action.contactQuery, action.message, canReadContacts)) {
-        WhatsAppOpenResult.PREFILLED_IN_WHATSAPP -> actionResponseFormatter.format(action, languageMix)
-        WhatsAppOpenResult.SHARE_SHEET -> ResponseFormatter.messageShareFallback(action.contactQuery, languageMix)
-        WhatsAppOpenResult.UNAVAILABLE -> ResponseFormatter.localActionFailed(languageMix)
+    ): ActionResult = when (localActionExecutor.openWhatsAppPrefill(this, action.contactQuery, action.message, canReadContacts)) {
+        WhatsAppOpenResult.PREFILLED_IN_WHATSAPP -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
+        WhatsAppOpenResult.SHARE_SHEET -> ActionResult(ResponseFormatter.messageShareFallback(action.contactQuery, languageMix), false)
+        WhatsAppOpenResult.UNAVAILABLE -> ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
     }
 
     private fun onActionPermissionResult(granted: Boolean, deniedMessage: (org.loka.lite.engine.LanguageMix) -> String) {
         val sequence = pendingActionSequence ?: return
         if (!granted) {
             sequence.responses += deniedMessage(sequence.utterance.languageMix)
+            sequence.allActionsSucceeded = false
             sequence.nextActionIndex++
         }
         runNextAction()
@@ -401,11 +444,13 @@ class MainActivity : Activity() {
         if (granted) {
             runNextAction()
         } else {
-            sequence.responses += executeWhatsAppMessage(
+            val actionResult = executeWhatsAppMessage(
                 messageAction,
                 sequence.utterance.languageMix,
                 canReadContacts = false
             )
+            sequence.responses += actionResult.response
+            sequence.allActionsSucceeded = sequence.allActionsSucceeded && actionResult.succeeded
             sequence.nextActionIndex++
             runNextAction()
         }
@@ -476,6 +521,8 @@ class MainActivity : Activity() {
         is LokaIntent.OpenApp -> "OpenApp(appQuery=\"${intent.appQuery}\")"
         is LokaIntent.SendWhatsAppMessage -> "SendWhatsAppMessage(contact=\"${intent.contactQuery}\")"
         is LokaIntent.GetNews -> "GetNews(query=\"${intent.query}\")"
+        is LokaIntent.OpenMaps -> "OpenMaps(query=\"${intent.query}\")"
+        is LokaIntent.DirectAnswer -> "Answer"
         is LokaIntent.Clarify -> "Clarify"
         is LokaIntent.Unknown -> "Unknown"
     }

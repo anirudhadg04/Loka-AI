@@ -86,6 +86,22 @@ class LocalActionExecutor(context: Context) {
         }
     }
 
+    fun openMaps(activityContext: Context, query: String): Boolean {
+        if (query.isBlank()) return false
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("geo:0,0?q=${Uri.encode(query.trim())}")
+        )
+        return try {
+            activityContext.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     /** Opens a pre-filled WhatsApp chat when a matching contact and WhatsApp are available.
      * Otherwise, opens Android's share sheet with the recipient and text pre-filled.
      * This never sends a message automatically.

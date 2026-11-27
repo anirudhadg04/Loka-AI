@@ -3,6 +3,8 @@ package org.loka.lite.engine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
+import org.loka.lite.nlu.SarvamNluResponseParser
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -214,4 +216,125 @@ class LokaEngineTest {
         val sendTo = pipeline.process("Send a WhatsApp message to Rahul I reached home")
         assertEquals(LokaIntent.SendWhatsAppMessage("Rahul", "I reached home"), sendTo.intent)
     }
+
+    @Test
+    fun sarvamNluContractParsesAnswerMapsAndStrictlyRejectsUnknownIntent() {
+        val answerJson = nluContract(
+            language = "KANNADA_ENGLISH",
+            intent = "ANSWER",
+            reply = "Ivattu November 27, 2026.")
+        val completionJson = JSONObject()
+            .put("choices", org.json.JSONArray().put(
+                JSONObject().put("message", JSONObject().put("content", answerJson))
+            )).toString()
+        val answer = SarvamNluResponseParser.parseCompletion(completionJson)
+        assertEquals(LanguageMix.KANNADA_ENGLISH, answer.languageMix)
+        assertEquals(LokaIntent.DirectAnswer("Ivattu November 27, 2026."), answer.intent)
+        assertEquals("Ivattu November 27, 2026.", answer.assistantReply)
+
+        val mapsJson = nluContract(
+            language = "ENGLISH",
+            intent = "OPEN_MAPS",
+            query = "medical stores near me",
+            reply = "Searching maps for nearby medical stores.")
+        assertEquals(
+            LokaIntent.OpenMaps("medical stores near me"),
+            SarvamNluResponseParser.parseContract(mapsJson, zoneId).intent
+        )
+
+        val reminderJson = nluContract(
+            language = "HINGLISH",
+            intent = "CREATE_REMINDER",
+            title = "Call Mom",
+            triggerIso = "2099-05-06T19:00:00+05:30",
+            reply = "Theek hai, reminder set kar diya.")
+        assertEquals(
+            LokaIntent.CreateReminder("Call Mom", java.time.OffsetDateTime.parse("2099-05-06T19:00:00+05:30").toInstant().toEpochMilli()),
+            SarvamNluResponseParser.parseContract(reminderJson, zoneId).intent
+        )
+
+        val whatsappJson = nluContract(
+            language = "KANNADA_ENGLISH",
+            intent = "WHATSAPP_MESSAGE",
+            contactQuery = "Amma",
+            message = "I will be late",
+            reply = "Amma ge message ready ide.")
+        assertEquals(
+            LokaIntent.SendWhatsAppMessage("Amma", "I will be late"),
+            SarvamNluResponseParser.parseContract(whatsappJson, zoneId).intent
+        )
+
+        val invalid = nluContract(language = "ENGLISH", intent = "RUN_SHELL", reply = "Done")
+        assertTrue(runCatching { SarvamNluResponseParser.parseContract(invalid, zoneId) }.isFailure)
+    }
+
+    @Test
+    fun sarvamNluRouterUsesOfflineFallbackAndPreservesCompoundCommands() {
+        var calls = 0
+        val failingClient = NluUnderstandingClient { _, _ ->
+            calls++
+            error("simulated network failure")
+        }
+        val router = DynamicNluRouter(pipeline, failingClient) { fixedNow }
+
+        val offline = router.process("What is today's date?", isOnline = false)
+        assertTrue(offline.intent is LokaIntent.Unknown)
+        assertEquals(0, calls)
+
+        val failedRequest = router.process("What is today's date?", isOnline = true)
+        assertTrue(failedRequest.intent is LokaIntent.Unknown)
+        assertEquals(1, calls)
+
+        val compound = router.process(
+            "Remember buy milk and remind me at 7 to call Mom",
+            isOnline = true
+        )
+        assertEquals(2, compound.intents.size)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun sarvamNluRouterReturnsValidatedRemoteResultWhenAvailable() {
+        val remote = ParsedUtterance(
+            originalText = "",
+            languageMix = LanguageMix.ENGLISH,
+            intent = LokaIntent.DirectAnswer("It is 2 PM locally."),
+            formattedResponse = "It is 2 PM locally.",
+            assistantReply = "It is 2 PM locally."
+        )
+        val router = DynamicNluRouter(
+            pipeline,
+            NluUnderstandingClient { _, _ -> remote }
+        ) { fixedNow }
+
+        val result = router.process("What time is it?", isOnline = true)
+        assertEquals("What time is it?", result.originalText)
+        assertEquals(remote.intent, result.intent)
+        assertEquals(remote.assistantReply, result.assistantReply)
+    }
+
+    private fun nluContract(
+        language: String,
+        intent: String,
+        reply: String,
+        title: String = "",
+        triggerIso: String = "",
+        content: String = "",
+        appQuery: String = "",
+        contactQuery: String = "",
+        message: String = "",
+        query: String = ""
+    ): String = JSONObject()
+        .put("language_mix", language)
+        .put("intent", intent)
+        .put("slots", JSONObject()
+            .put("title", title)
+            .put("trigger_iso", triggerIso)
+            .put("content", content)
+            .put("app_query", appQuery)
+            .put("contact_query", contactQuery)
+            .put("message", message)
+            .put("query", query))
+        .put("reply", reply)
+        .toString()
 }

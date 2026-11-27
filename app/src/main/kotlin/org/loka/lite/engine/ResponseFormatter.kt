@@ -25,6 +25,8 @@ class ResponseFormatter(
         is LokaIntent.OpenApp -> formatOpenApp(intent, languageMix)
         is LokaIntent.SendWhatsAppMessage -> formatWhatsAppMessage(intent, languageMix)
         is LokaIntent.GetNews -> formatNews(intent, languageMix)
+        is LokaIntent.OpenMaps -> formatOpenMaps(intent, languageMix)
+        is LokaIntent.DirectAnswer -> intent.reply
         is LokaIntent.Clarify -> intent.promptInUserMix
         is LokaIntent.Unknown -> intent.fallbackMessage
     }
@@ -67,6 +69,12 @@ class ResponseFormatter(
         LanguageMix.ENGLISH -> "Checking the latest news for ${intent.query}."
         LanguageMix.HINGLISH -> "Theek hai, ${intent.query} ki taaza khabar dekh raha hoon."
         LanguageMix.KANNADA_ENGLISH -> "Aaythu, ${intent.query} bagge latest news noduttini."
+    }
+
+    private fun formatOpenMaps(intent: LokaIntent.OpenMaps, mix: LanguageMix): String = when (mix) {
+        LanguageMix.ENGLISH -> "Searching maps for ${intent.query}."
+        LanguageMix.HINGLISH -> "Maps mein ${intent.query} dhoondh raha hoon."
+        LanguageMix.KANNADA_ENGLISH -> "Maps alli ${intent.query} hudukuttiddini."
     }
 
     private fun formatWhen(target: ZonedDateTime, today: LocalDate, mix: LanguageMix): String {
