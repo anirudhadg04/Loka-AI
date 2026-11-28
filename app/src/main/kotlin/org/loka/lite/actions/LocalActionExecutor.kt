@@ -17,6 +17,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 enum class WhatsAppOpenResult { PREFILLED_IN_WHATSAPP, SHARE_SHEET, UNAVAILABLE }
+enum class InAppSearchResult { OPENED, UNSUPPORTED, UNAVAILABLE }
 
 /** Performs only the local operations authorized by Stage 3. */
 class LocalActionExecutor(context: Context) {
@@ -27,6 +28,29 @@ class LocalActionExecutor(context: Context) {
     fun saveNote(content: String): NoteEntity = database.saveNote(content.trim())
 
     fun getNotes(): List<NoteEntity> = database.getNotes()
+
+    fun deleteNotes(query: String): Int = database.deleteNotesMatching(query)
+
+    fun deleteReminders(query: String): Int {
+        val deletedIds = database.deleteRemindersMatching(query)
+        deletedIds.forEach { id ->
+            val intent = Intent(appContext, ReminderAlarmReceiver::class.java).apply {
+                action = ReminderAlarmReceiver.ACTION_SHOW_REMINDER
+                data = Uri.parse("loka://reminder/$id")
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                id.toInt(),
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pendingIntent != null) {
+                alarmManager.cancel(pendingIntent)
+                pendingIntent.cancel()
+            }
+        }
+        return deletedIds.size
+    }
 
     /** Stores first, then schedules; removes the row if Android rejects scheduling the alarm. */
     fun createReminder(title: String, triggerAtMillis: Long): ReminderEntity {
@@ -99,6 +123,20 @@ class LocalActionExecutor(context: Context) {
             false
         } catch (_: SecurityException) {
             false
+        }
+    }
+
+    /** Runs an explicitly supported app capability; arbitrary app-screen automation is not attempted. */
+    fun searchInApp(activityContext: Context, appQuery: String, searchQuery: String): InAppSearchResult {
+        val intent = AppCapabilityRegistry.createSearchIntent(appQuery, searchQuery)
+            ?: return InAppSearchResult.UNSUPPORTED
+        return try {
+            activityContext.startActivity(intent)
+            InAppSearchResult.OPENED
+        } catch (_: ActivityNotFoundException) {
+            InAppSearchResult.UNAVAILABLE
+        } catch (_: SecurityException) {
+            InAppSearchResult.UNAVAILABLE
         }
     }
 

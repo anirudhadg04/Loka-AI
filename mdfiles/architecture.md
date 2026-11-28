@@ -51,6 +51,7 @@ flowchart TD
   - `LanguageMixDetector.kt`, `RelativeTimeParser.kt`, `IntentParser.kt`, `ResponseFormatter.kt`, `LokaPipeline.kt` — 100% on-device deterministic NLU fallback and compound-command splitter.
 - **`actions/`, `storage/`, `reminders/`**:
   - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch (fuzzy + alias matching), `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
+  - `AppCapabilityRegistry.kt` — Maps supported app operations to documented app links/intents. Unknown apps do not get arbitrary screen automation.
   - `LokaDatabase.kt` — Local SQLite storage (`NoteEntity`, `ReminderEntity`).
   - `ReminderAlarmReceiver.kt` — `BroadcastReceiver` firing local reminder notifications.
 - **`news/`**:
@@ -72,6 +73,7 @@ sealed class LokaIntent {
     data class CreateReminder(val title: String, val triggerAtMillis: Long) : LokaIntent()
     data class SaveNote(val content: String) : LokaIntent()
     data class OpenApp(val appQuery: String) : LokaIntent()
+    data class SearchInApp(val appQuery: String, val query: String) : LokaIntent()
     data class SendWhatsAppMessage(val contactQuery: String, val message: String) : LokaIntent()
     data class GetNews(val query: String) : LokaIntent()
     data class OpenMaps(val query: String) : LokaIntent()

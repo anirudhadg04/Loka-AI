@@ -291,7 +291,7 @@ class LokaEngineTest {
             isOnline = true
         )
         assertEquals(2, compound.intents.size)
-        assertEquals(1, calls)
+        assertEquals(2, calls)
     }
 
     @Test
@@ -337,6 +337,44 @@ class LokaEngineTest {
         assertEquals("Bengaluru & transit", items.single().title)
         assertEquals("Metro service updated today.", items.single().summary)
     }
+
+    @Test
+    fun sarvamNluSupportsMultipleIntentsAndDeleteRequiresConfirmationPrompt() {
+        val multiJson = JSONObject()
+            .put("language_mix", "ENGLISH")
+            .put(
+                "intents",
+                org.json.JSONArray()
+                    .put(JSONObject().put("intent", "SAVE_NOTE").put("slots", emptySlots().put("content", "Buy milk")))
+                    .put(JSONObject().put("intent", "OPEN_APP").put("slots", emptySlots().put("app_query", "WhatsApp")))
+                    .put(JSONObject().put("intent", "DELETE_NOTE").put("slots", emptySlots().put("query", "bread")))
+            )
+            .put("reply", "Saving your note, opening WhatsApp, and confirming note deletion.")
+            .toString()
+
+        val parsed = SarvamNluResponseParser.parseContract(multiJson, zoneId)
+        assertEquals(3, parsed.intents.size)
+        assertEquals(LokaIntent.SaveNote("Buy milk"), parsed.intents[0])
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), parsed.intents[1])
+        assertEquals(LokaIntent.DeleteNote("bread"), parsed.intents[2])
+
+        val deleteNote = pipeline.process("Delete my milk note")
+        assertEquals(LokaIntent.DeleteNote("milk"), deleteNote.intent)
+        assertTrue(deleteNote.formattedResponse.contains("yes to confirm", ignoreCase = true))
+
+        val deleteReminder = pipeline.process("Delete Mom reminder")
+        assertEquals(LokaIntent.DeleteReminder("Mom"), deleteReminder.intent)
+        assertTrue(deleteReminder.formattedResponse.contains("yes to confirm", ignoreCase = true))
+    }
+
+    private fun emptySlots(): JSONObject = JSONObject()
+        .put("title", "")
+        .put("trigger_iso", "")
+        .put("content", "")
+        .put("app_query", "")
+        .put("contact_query", "")
+        .put("message", "")
+        .put("query", "")
 
     private fun nluContract(
         language: String,

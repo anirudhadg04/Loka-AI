@@ -40,7 +40,7 @@ Send **only** the single transcribed utterance + current local date/time in the 
 ```json
 {
   "language_mix": "ENGLISH | HINGLISH | KANNADA_ENGLISH",
-  "intent": "CREATE_REMINDER | SAVE_NOTE | OPEN_APP | WHATSAPP_MESSAGE | GET_NEWS | OPEN_MAPS | ANSWER | CLARIFY",
+  "intent": "CREATE_REMINDER | SAVE_NOTE | OPEN_APP | SEARCH_IN_APP | WHATSAPP_MESSAGE | GET_NEWS | OPEN_MAPS | ANSWER | CLARIFY",
   "slots": {
     "title": "",
     "trigger_iso": "",
@@ -55,7 +55,7 @@ Send **only** the single transcribed utterance + current local date/time in the 
 ```
 
 ### Intent Handling Rules
-- **Device Actions:** Kotlin validates the JSON and executes **only** the allowlisted intents (`CreateReminder`, `SaveNote`, `OpenApp`, `SendWhatsAppMessage`, `GetNews`).
+- **Device Actions:** Kotlin validates the JSON and executes **only** the allowlisted intents (`CreateReminder`, `SaveNote`, `OpenApp`, registered `SearchInApp` capabilities, `SendWhatsAppMessage`, `GetNews`).
 - **Location / *"Nearest ___"* Queries (`OPEN_MAPS`):** Launch Android's standard map search intent (`Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(query)))`) with no hardcoded locations.
 - **Dynamic Q&A (`ANSWER`):** For date, time, or general everyday questions, speak `reply` directly via `bulbul:v3` without touching local storage.
 - **Mirrored `reply`:** Prompt Sarvam Chat to write `reply` in the **exact same language mix** (English, Hinglish, or Kannada-English) spoken by the user.

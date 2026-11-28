@@ -11,7 +11,10 @@ enum class LanguageMix(val displayName: String) {
 sealed class LokaIntent {
     data class CreateReminder(val title: String, val triggerAtMillis: Long) : LokaIntent()
     data class SaveNote(val content: String) : LokaIntent()
+    data class DeleteNote(val query: String) : LokaIntent()
+    data class DeleteReminder(val query: String) : LokaIntent()
     data class OpenApp(val appQuery: String) : LokaIntent()
+    data class SearchInApp(val appQuery: String, val query: String) : LokaIntent()
     data class SendWhatsAppMessage(val contactQuery: String, val message: String) : LokaIntent()
     data class GetNews(val query: String) : LokaIntent()
     data class OpenMaps(val query: String) : LokaIntent()

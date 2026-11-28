@@ -32,10 +32,27 @@ class IntentParser(
     private val noteCueRegex = Regex(
         """(?i)\b(note|notes|write\s+down|jot\s+down|remember|likho|likh\s+lo|likhna|yaad\s+rakh(?:na)?|baredko|bardko|nenapittuko)\b|(?<!\p{L})(?:लिखो|लिख\s+लो|याद\s+रखना|नोट|ಬರೆದುಕೊ|ನೆನಪಿಟ್ಟುಕೊ|ನೋಟ್)(?!\p{L})"""
     )
+    private val deleteCueRegex = Regex(
+        """(?i)\b(delete|remove|erase|clear|hatao|hata\s+do|mita\s+do|tegedu\s+haaku|delete\s+maadu)\b"""
+    )
 
     private val whatsAppCueRegex = Regex("""(?i)whats\s*app|व्हाट्सएप|ವಾಟ್ಸಾಪ್""")
     private val whatsAppActionRegex = Regex(
         """(?i)\b(tell|message|text|send|say|bolo|batao|bhejo|bhejna|kalsu|kalisu|kalisi)\b|(?<!\p{L})(?:भेजो|बताओ|ಬರೆ|ಕಳುಹಿಸು|ಕಳಿಸು)(?!\p{L})"""
+    )
+    private val playStoreSearchRegexes = listOf(
+        Regex(
+            """(?is)^\s*(?:(?:open|launch|start)\s+)?(?:the\s+)?(?:google\s+)?play\s*store[\s,:-]+(?:(?:and|aur)[\s,:-]+)?(?:search|find)\s+(?:for\s+)?(?<query>.+?)\s*$"""
+        ),
+        Regex(
+            """(?is)^\s*(?:search|find)\s+(?:for\s+)?(?<query>.+?)\s+(?:in|on)\s+(?:google\s+)?play\s*store\s*$"""
+        ),
+        Regex(
+            """(?is)^\s*(?:search|find)\s+(?:(?:in|on)\s+)?(?:google\s+)?play\s*store\s+(?:for\s+)?(?<query>.+?)\s*$"""
+        ),
+        Regex(
+            """(?is)^\s*(?:open\s+)?(?:google\s+)?play\s*store\s+(?:khol(?:o)?|khol\s+do)?\s*(?:aur|and)\s+(?<query>.+?)\s+search\s+(?:karo|kar\s+do)\s*$"""
+        )
     )
     private val englishWhatsAppMessageRegex = Regex(
         """(?is)\b(?:tell|message|text)\s+(?<contact>.+?)\s+(?:that|saying|i\s+said)\s+(?<message>.+)$"""
@@ -67,6 +84,7 @@ class IntentParser(
         if (trimmed.isEmpty()) return listOf(parse(trimmed, languageMix))
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return listOf(it) }
+        parsePlayStoreSearch(trimmed)?.let { return listOf(it) }
 
         for (separator in compoundSeparatorRegex.findAll(trimmed)) {
             val firstClause = trimmed.substring(0, separator.range.first).trim()
@@ -88,8 +106,20 @@ class IntentParser(
         }
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return it }
+        parsePlayStoreSearch(trimmed)?.let { return it }
 
         val now = clock()
+        if (deleteCueRegex.containsMatchIn(trimmed)) {
+            if (reminderCueRegex.containsMatchIn(trimmed)) {
+                val query = extractDeleteQuery(trimmed, isReminder = true)
+                return LokaIntent.DeleteReminder(query)
+            }
+            if (noteCueRegex.containsMatchIn(trimmed)) {
+                val query = extractDeleteQuery(trimmed, isReminder = false)
+                return LokaIntent.DeleteNote(query)
+            }
+        }
+
         val maybeTime = RelativeTimeParser.parse(trimmed, now, zoneId)
         val isReminder = reminderCueRegex.containsMatchIn(trimmed) ||
             (rememberToRegex.containsMatchIn(trimmed) && maybeTime != null)
@@ -143,6 +173,31 @@ class IntentParser(
             return LokaIntent.Clarify(ResponseFormatter.whatsappMessageClarification(languageMix))
         }
         return LokaIntent.SendWhatsAppMessage(contact, message)
+    }
+
+    private fun parsePlayStoreSearch(text: String): LokaIntent.SearchInApp? {
+        val query = playStoreSearchRegexes.asSequence()
+            .mapNotNull { it.matchEntire(text)?.groups?.get("query")?.value }
+            .firstOrNull()
+            ?.trim()
+            ?.trim('"', '\'', '‘', '’', '“', '”', ' ', ',', '.', '!', '?')
+            .orEmpty()
+        if (query.isEmpty()) return null
+        return LokaIntent.SearchInApp(appQuery = "Google Play Store", query = query)
+    }
+
+    private fun extractDeleteQuery(original: String, isReminder: Boolean): String {
+        val typeWords = if (isReminder) {
+            """reminders?|alarm"""
+        } else {
+            """notes?"""
+        }
+        val cleaned = original
+            .replace(Regex("""(?i)\b(?:please|plz|delete|remove|erase|clear|hatao|hata\s+do|mita\s+do|tegedu\s+haaku|maadu|kar\s+do|karo|my|the|a|an|for|about|matching|called|named|$typeWords)\b"""), " ")
+            .replace(Regex("""[,.:;!?]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return cleaned.ifEmpty { "all" }
     }
 
     private fun hasTaskCue(text: String): Boolean =

@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.Locale
 
 data class NoteEntity(
     val id: Long,
@@ -100,6 +101,67 @@ class LokaDatabase(context: Context) : SQLiteOpenHelper(
     fun deleteReminder(id: Long) {
         writableDatabase.delete(TABLE_REMINDERS, "$COLUMN_ID = ?", arrayOf(id.toString()))
     }
+
+    fun deleteNotesMatching(query: String): Int {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || trimmed.equals("all", ignoreCase = true)) {
+            return writableDatabase.delete(TABLE_NOTES, null, null)
+        }
+        val matchingIds = getNotes()
+            .filter { matchesTokens(it.content, trimmed) }
+            .map { it.id }
+        if (matchingIds.isEmpty()) return 0
+        val placeholders = matchingIds.joinToString(",") { "?" }
+        return writableDatabase.delete(
+            TABLE_NOTES,
+            "$COLUMN_ID IN ($placeholders)",
+            matchingIds.map { it.toString() }.toTypedArray()
+        )
+    }
+
+    fun deleteRemindersMatching(query: String): List<Long> {
+        val trimmed = query.trim()
+        val selectAll = trimmed.isEmpty() || trimmed.equals("all", ignoreCase = true)
+        val ids = mutableListOf<Long>()
+        readableDatabase.query(TABLE_REMINDERS, arrayOf(COLUMN_ID, COLUMN_TITLE), null, null, null, null, null).use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(COLUMN_ID)
+            val titleCol = cursor.getColumnIndexOrThrow(COLUMN_TITLE)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val title = cursor.getString(titleCol)
+                if (selectAll || matchesTokens(title, trimmed)) {
+                    ids += id
+                }
+            }
+        }
+        if (ids.isNotEmpty()) {
+            val placeholders = ids.joinToString(",") { "?" }
+            writableDatabase.delete(
+                TABLE_REMINDERS,
+                "$COLUMN_ID IN ($placeholders)",
+                ids.map { it.toString() }.toTypedArray()
+            )
+        }
+        return ids
+    }
+
+    private fun matchesTokens(target: String, query: String): Boolean {
+        val normalizedTarget = normalizeForMatch(target)
+        val normalizedQuery = normalizeForMatch(query)
+        if (normalizedQuery.isEmpty()) return false
+        if (normalizedTarget.contains(normalizedQuery)) return true
+        val queryTokens = normalizedQuery.split(" ").filter { it.isNotEmpty() }
+        val targetTokens = normalizedTarget.split(" ").filter { it.isNotEmpty() }.toSet()
+        return queryTokens.isNotEmpty() && queryTokens.all { q ->
+            targetTokens.any { t -> t.contains(q) }
+        }
+    }
+
+    private fun normalizeForMatch(text: String): String = text
+        .lowercase(Locale.ROOT)
+        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
 
     fun markReminderDelivered(id: Long) {
         val values = ContentValues().apply { put(COLUMN_DELIVERED, 1) }

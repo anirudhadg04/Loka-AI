@@ -18,7 +18,7 @@
 ## 2. Authorized Device Operations *(Built)*
 - **Scheduled Reminders:** Parses relative and natural multilingual dates/times, saves to SQLite (`LokaDatabase`), and fires real notifications via `AlarmManager` + `ReminderAlarmReceiver`.
 - **Persistent Local Notes:** Saves notes locally to SQLite across app restarts with an in-app **View saved notes** dialog.
-- **Dynamic App Launcher:** Queries `PackageManager` across all installed launchable apps with fuzzy/alias matching (e.g., Camera, WhatsApp, Chrome, Gallery).
+- **Dynamic App Launcher & Capabilities:** Queries `PackageManager` across all installed launchable apps with fuzzy/alias matching (e.g., Camera, WhatsApp, Chrome, Gallery). `AppCapabilityRegistry` dispatches supported app-level actions; currently, “open Play Store and search …” opens the official Google Play search result directly in the Play Store app.
 - **WhatsApp Message Draft:** Requests `READ_CONTACTS` on demand, resolves the contact locally, and opens a `wa.me` pre-fill (or share sheet) so the user reviews and taps Send.
 - **Nearest Places (Maps):** Opens Android Maps search (`geo:0,0?q=...`) for *"nearest ___"* queries.
 - **Compound Multi-Tasking:** Splits multi-action voice commands (e.g., *"Remember buy milk and remind me at 7 to call Mom"*) and executes them sequentially.

@@ -23,7 +23,10 @@ class ResponseFormatter(
     fun format(intent: LokaIntent, languageMix: LanguageMix): String = when (intent) {
         is LokaIntent.CreateReminder -> formatReminder(intent, languageMix)
         is LokaIntent.SaveNote -> formatNote(intent, languageMix)
+        is LokaIntent.DeleteNote -> confirmDeletePrompt(intent, languageMix)
+        is LokaIntent.DeleteReminder -> confirmDeletePrompt(intent, languageMix)
         is LokaIntent.OpenApp -> formatOpenApp(intent, languageMix)
+        is LokaIntent.SearchInApp -> formatAppSearch(intent, languageMix)
         is LokaIntent.SendWhatsAppMessage -> formatWhatsAppMessage(intent, languageMix)
         is LokaIntent.GetNews -> formatNews(intent, languageMix)
         is LokaIntent.OpenMaps -> formatOpenMaps(intent, languageMix)
@@ -58,6 +61,12 @@ class ResponseFormatter(
         LanguageMix.ENGLISH -> "Opening ${intent.appQuery}."
         LanguageMix.HINGLISH -> "Theek hai, ${intent.appQuery} khol raha hoon."
         LanguageMix.KANNADA_ENGLISH -> "Aaythu, ${intent.appQuery} open maaduttini."
+    }
+
+    private fun formatAppSearch(intent: LokaIntent.SearchInApp, mix: LanguageMix): String = when (mix) {
+        LanguageMix.ENGLISH -> "Searching for ${intent.query} in ${intent.appQuery}."
+        LanguageMix.HINGLISH -> "${intent.appQuery} mein ${intent.query} search kar raha hoon."
+        LanguageMix.KANNADA_ENGLISH -> "${intent.appQuery} alli ${intent.query} search maaduttiddini."
     }
 
     private fun formatWhatsAppMessage(intent: LokaIntent.SendWhatsAppMessage, mix: LanguageMix): String = when (mix) {
@@ -158,10 +167,66 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "Aaythu, note save maadiddini: \"$content\"."
         }
 
+        fun confirmDeletePrompt(intent: LokaIntent, mix: LanguageMix): String {
+            val targetLabel = when (intent) {
+                is LokaIntent.DeleteNote -> if (intent.query.equals("all", ignoreCase = true) || intent.query.isBlank()) {
+                    "all saved notes"
+                } else {
+                    "note matching \"${intent.query}\""
+                }
+                is LokaIntent.DeleteReminder -> if (intent.query.equals("all", ignoreCase = true) || intent.query.isBlank()) {
+                    "all reminders"
+                } else {
+                    "reminder matching \"${intent.query}\""
+                }
+                else -> "that item"
+            }
+            return when (mix) {
+                LanguageMix.ENGLISH -> "Are you sure you want to delete $targetLabel? Say yes to confirm or no to cancel."
+                LanguageMix.HINGLISH -> "Kya aap pakka $targetLabel delete karna chahte hain? Confirm karne ke liye haan bolein, ya cancel karne ke liye nahi."
+                LanguageMix.KANNADA_ENGLISH -> "$targetLabel delete maadbeka? Confirm maadalu haudu heli, illandre beda heli."
+            }
+        }
+
+        fun deleteConfirmed(count: Int, isReminder: Boolean, mix: LanguageMix): String {
+            val noun = if (isReminder) "reminder" else "note"
+            return if (count <= 0) {
+                when (mix) {
+                    LanguageMix.ENGLISH -> "No matching $noun was found to delete."
+                    LanguageMix.HINGLISH -> "Delete karne ke liye koi matching $noun nahi mila."
+                    LanguageMix.KANNADA_ENGLISH -> "Delete maadalu matching $noun sigalilla."
+                }
+            } else {
+                when (mix) {
+                    LanguageMix.ENGLISH -> "Deleted $count $noun${if (count == 1) "" else "s"}."
+                    LanguageMix.HINGLISH -> "$count $noun delete kar diya."
+                    LanguageMix.KANNADA_ENGLISH -> "$count $noun delete maadiddini."
+                }
+            }
+        }
+
+        fun deleteCancelled(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Okay, nothing was deleted."
+            LanguageMix.HINGLISH -> "Theek hai, kuch bhi delete nahi kiya."
+            LanguageMix.KANNADA_ENGLISH -> "Aaythu, yenannu delete maadilla."
+        }
+
         fun appNotFound(appName: String, mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "I couldn't find the $appName app on this device."
             LanguageMix.HINGLISH -> "$appName app is device par nahi mila."
             LanguageMix.KANNADA_ENGLISH -> "Ee device alli $appName app sigalilla."
+        }
+
+        fun appSearchUnsupported(appName: String, mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "I can open $appName, but in-app search is not supported there yet."
+            LanguageMix.HINGLISH -> "$appName open kar sakta hoon, lekin us app ke andar search abhi supported nahi hai."
+            LanguageMix.KANNADA_ENGLISH -> "$appName open maadabahudu, aadare app olage search innu support aagilla."
+        }
+
+        fun appSearchUnavailable(appName: String, mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "I couldn't open $appName search on this device."
+            LanguageMix.HINGLISH -> "Is device par $appName search open nahi ho paaya."
+            LanguageMix.KANNADA_ENGLISH -> "Ee device alli $appName search open maadakke aagalilla."
         }
 
         fun messageShareFallback(contact: String, mix: LanguageMix): String = when (mix) {
