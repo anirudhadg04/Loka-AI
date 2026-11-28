@@ -25,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import org.loka.lite.BuildConfig
 import org.loka.lite.actions.LocalActionExecutor
+import org.loka.lite.actions.InAppSearchResult
 import org.loka.lite.actions.WhatsAppOpenResult
 import org.loka.lite.engine.DynamicNluRouter
 import org.loka.lite.engine.LokaIntent
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
     private lateinit var connectivityManager: ConnectivityManager
     private val actionResponseFormatter = ResponseFormatter()
     private var pendingActionSequence: ActionSequence? = null
+    private var awaitingDeleteConfirmation: Boolean = false
 
     private data class ActionSequence(
         val utterance: ParsedUtterance,
@@ -108,10 +110,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         localActionExecutor = LocalActionExecutor(applicationContext)
         voiceResponder = VoiceResponder(applicationContext)
-        window.statusBarColor = getColor(R.color.loka_navy)
+        window.statusBarColor = getColor(R.color.loka_background)
         window.navigationBarColor = getColor(R.color.loka_background)
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = 0
 
         speechToTextManager = SpeechToTextManager(
             context = this,
@@ -152,12 +154,13 @@ class MainActivity : Activity() {
 
     private fun createContentView(): View {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(getColor(R.color.loka_background))
+            setBackgroundResource(R.drawable.loka_screen_background)
             isFillViewport = true
+            clipToPadding = false
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(32), dp(24), dp(32))
+            setPadding(dp(24), dp(20), dp(24), dp(28))
         }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroll.setOnApplyWindowInsetsListener { _, insets ->
@@ -168,49 +171,80 @@ class MainActivity : Activity() {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetTop to insets.systemWindowInsetBottom
             }
-            content.setPadding(dp(24), dp(32) + topInset, dp(24), dp(32) + bottomInset)
+            content.setPadding(dp(24), dp(20) + topInset, dp(24), dp(28) + bottomInset)
             insets
         }
 
         content.addView(TextView(this).apply {
-            text = "LOKA"
-            textSize = 32f
-            setTextColor(getColor(R.color.loka_navy))
+            text = "✦  L O K A"
+            textSize = 18f
+            setTextColor(getColor(R.color.loka_teal_dark))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             contentDescription = "LOKA Lite"
+            setPadding(0, dp(8), 0, dp(32))
         }, matchWidthWrap())
 
         content.addView(TextView(this).apply {
-            text = "Your voice, your way"
+            text = "Namaskara!"
+            textSize = 30f
+            setTextColor(getColor(R.color.loka_navy))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }, matchWidthWrap())
+
+        content.addView(TextView(this).apply {
+            text = "How can I help you today?"
             textSize = 18f
             setTextColor(getColor(R.color.loka_muted))
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(20))
+            setPadding(0, dp(6), 0, dp(20))
         }, matchWidthWrap())
 
         statusText = TextView(this).apply {
-            textSize = 18f
+            textSize = 14f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setTextColor(getColor(R.color.loka_navy))
+            background = roundedSurface(getColor(R.color.loka_surface_alt), dp(24))
         }
-        content.addView(statusText, matchWidthWrap())
+        content.addView(statusText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(18)
+        })
 
         pushToTalkButton = Button(this).apply {
-            text = "Tap to talk"
-            textSize = 22f
-            minHeight = dp(88)
+            text = "🎙"
+            textSize = 42f
+            minHeight = 0
+            minWidth = 0
             isAllCaps = false
             setTextColor(getColor(android.R.color.white))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.loka_teal))
+            background = getDrawable(R.drawable.loka_mic_button)
+            elevation = dp(12).toFloat()
+            setPadding(0, 0, 0, 0)
             contentDescription = "Push to talk. Tap once to start listening and tap again to stop."
             setOnClickListener { onPushToTalkClicked() }
         }
-        content.addView(pushToTalkButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).apply {
-            topMargin = dp(10)
-            bottomMargin = dp(20)
+        content.addView(pushToTalkButton, LinearLayout.LayoutParams(dp(132), dp(132)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(8)
+        })
+        content.addView(TextView(this).apply {
+            text = "Tap to speak"
+            textSize = 15f
+            setTextColor(getColor(R.color.loka_muted))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(4))
+        }, matchWidthWrap())
+        content.addView(TextView(this).apply {
+            text = "∿  ∿  ∿  ∿  ∿  ∿  ∿"
+            textSize = 24f
+            letterSpacing = 0.12f
+            setTextColor(getColor(R.color.loka_teal_dark))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(18))
         })
 
         val card = LinearLayout(this).apply {
@@ -219,16 +253,16 @@ class MainActivity : Activity() {
             setBackgroundResource(R.drawable.conversation_card)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
-        card.addView(sectionLabel("YOU SAID"), matchWidthWrap())
+        card.addView(sectionLabel("YOUR WORDS"), matchWidthWrap())
         transcriptText = TextView(this).apply {
             text = "Your recognized words will appear here."
-            textSize = 20f
+            textSize = 18f
             setTextColor(getColor(R.color.loka_navy))
             setPadding(0, dp(8), 0, dp(16))
         }
         card.addView(transcriptText, matchWidthWrap())
 
-        card.addView(sectionLabel("PARSED INTENT"), matchWidthWrap())
+        card.addView(sectionLabel("UNDERSTANDING"), matchWidthWrap())
         intentSummaryText = TextView(this).apply {
             text = "Language mix and intent will appear here."
             textSize = 16f
@@ -237,7 +271,7 @@ class MainActivity : Activity() {
         }
         card.addView(intentSummaryText, matchWidthWrap())
 
-        card.addView(sectionLabel("LOKA"), matchWidthWrap())
+        card.addView(sectionLabel("LOKA SAYS"), matchWidthWrap())
         responseText = TextView(this).apply {
             text = "Hi, I’m LOKA. Tap the button and tell me what you need."
             textSize = 20f
@@ -248,28 +282,34 @@ class MainActivity : Activity() {
         content.addView(card, matchWidthWrap())
 
         notesButton = Button(this).apply {
-            text = "View saved notes"
-            textSize = 18f
+            text = "▤    My saved notes"
+            textSize = 16f
             isAllCaps = false
+            setTextColor(getColor(R.color.loka_navy))
+            background = getDrawable(R.drawable.loka_pill_button)
+            setPadding(dp(18), 0, dp(18), 0)
             contentDescription = "View notes saved on this device"
             setOnClickListener { showSavedNotes() }
         }
-        content.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)).apply {
-            topMargin = dp(12)
+        content.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply {
+            topMargin = dp(16)
         })
 
         gatewayLogToggleButton = Button(this).apply {
-            text = "Show Gateway Log"
-            textSize = 16f
+            text = "⌁    News connection details"
+            textSize = 14f
             isAllCaps = false
+            setTextColor(getColor(R.color.loka_muted))
+            background = getDrawable(R.drawable.loka_pill_button)
+            setPadding(dp(18), 0, dp(18), 0)
             contentDescription = "Show the exact sanitized query and URL used for the last news request"
             setOnClickListener {
                 val show = gatewayLogText.visibility != View.VISIBLE
                 gatewayLogText.visibility = if (show) View.VISIBLE else View.GONE
-                gatewayLogToggleButton.text = if (show) "Hide Gateway Log" else "Show Gateway Log"
+                gatewayLogToggleButton.text = if (show) "⌁    Hide connection details" else "⌁    News connection details"
             }
         }
-        content.addView(gatewayLogToggleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)).apply {
+        content.addView(gatewayLogToggleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
             topMargin = dp(8)
         })
         gatewayLogText = TextView(this).apply {
@@ -349,6 +389,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleTranscript(transcript: String, sttLanguageCode: String? = null) {
+        if (awaitingDeleteConfirmation && pendingActionSequence != null) {
+            handleDeleteConfirmationReply(transcript)
+            return
+        }
         transcriptText.text = transcript
         intentSummaryText.text = "Understanding your voice command…"
         responseText.text = ""
@@ -409,6 +453,15 @@ class MainActivity : Activity() {
                         requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), CONTACTS_PERMISSION_REQUEST)
                         return
                     }
+                }
+                is LokaIntent.DeleteNote,
+                is LokaIntent.DeleteReminder -> {
+                    awaitingDeleteConfirmation = true
+                    val prompt = ResponseFormatter.confirmDeletePrompt(action, sequence.utterance.languageMix)
+                    val combined = (sequence.responses + prompt).joinToString(" ")
+                    responseText.text = combined
+                    voiceResponder.speak(prompt, sequence.utterance.languageMix, isOnline = isOnline)
+                    return
                 }
                 else -> Unit
             }
@@ -481,6 +534,19 @@ class MainActivity : Activity() {
                 if (launchedApp == null) ActionResult(ResponseFormatter.appNotFound(action.appQuery, languageMix), false)
                 else ActionResult(actionResponseFormatter.format(action, languageMix), true)
             }
+            is LokaIntent.SearchInApp -> when (
+                localActionExecutor.searchInApp(this, action.appQuery, action.query)
+            ) {
+                InAppSearchResult.OPENED -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
+                InAppSearchResult.UNSUPPORTED -> ActionResult(
+                    ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix),
+                    false
+                )
+                InAppSearchResult.UNAVAILABLE -> ActionResult(
+                    ResponseFormatter.appSearchUnavailable(action.appQuery, languageMix),
+                    false
+                )
+            }
             is LokaIntent.SendWhatsAppMessage -> executeWhatsAppMessage(action, languageMix, canReadContacts = true)
             is LokaIntent.OpenMaps -> if (localActionExecutor.openMaps(this, action.query)) {
                 ActionResult(actionResponseFormatter.format(action, languageMix), true)
@@ -488,6 +554,14 @@ class MainActivity : Activity() {
                 ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
             }
             is LokaIntent.DirectAnswer -> ActionResult(action.reply, true)
+            is LokaIntent.DeleteNote -> {
+                val count = localActionExecutor.deleteNotes(action.query)
+                ActionResult(ResponseFormatter.deleteConfirmed(count, isReminder = false, languageMix), count > 0)
+            }
+            is LokaIntent.DeleteReminder -> {
+                val count = localActionExecutor.deleteReminders(action.query)
+                ActionResult(ResponseFormatter.deleteConfirmed(count, isReminder = true, languageMix), count > 0)
+            }
             is LokaIntent.GetNews,
             is LokaIntent.Clarify,
             is LokaIntent.Unknown -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
@@ -504,6 +578,45 @@ class MainActivity : Activity() {
         WhatsAppOpenResult.PREFILLED_IN_WHATSAPP -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
         WhatsAppOpenResult.SHARE_SHEET -> ActionResult(ResponseFormatter.messageShareFallback(action.contactQuery, languageMix), false)
         WhatsAppOpenResult.UNAVAILABLE -> ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
+    }
+
+    private fun handleDeleteConfirmationReply(transcript: String) {
+        recordingState = RecordingState.READY
+        val sequence = pendingActionSequence ?: run {
+            awaitingDeleteConfirmation = false
+            renderState()
+            return
+        }
+        val action = sequence.actions.getOrNull(sequence.nextActionIndex)
+        val mix = sequence.utterance.languageMix
+        transcriptText.text = transcript
+        val lower = transcript.trim().lowercase()
+        val isYes = Regex("""(?i)\b(yes|yeah|yep|sure|confirm|ok|okay|delete|haan|ha|kar\s+do|houdu|howdu|haudu|maadu)\b""").containsMatchIn(lower)
+        val isNo = Regex("""(?i)\b(no|nope|nah|cancel|stop|don't|dont|nahi|mat\s+karo|rehne\s+do|beda)\b""").containsMatchIn(lower)
+
+        when {
+            isYes && !isNo && (action is LokaIntent.DeleteNote || action is LokaIntent.DeleteReminder) -> {
+                awaitingDeleteConfirmation = false
+                val result = executeLocalAction(action, mix)
+                sequence.responses += result.response
+                sequence.allActionsSucceeded = sequence.allActionsSucceeded && result.succeeded
+                sequence.nextActionIndex++
+                runNextAction()
+            }
+            isNo -> {
+                awaitingDeleteConfirmation = false
+                sequence.responses += ResponseFormatter.deleteCancelled(mix)
+                sequence.allActionsSucceeded = false
+                sequence.nextActionIndex++
+                runNextAction()
+            }
+            else -> {
+                val rePrompt = ResponseFormatter.confirmDeletePrompt(action ?: LokaIntent.Unknown(""), mix)
+                responseText.text = rePrompt
+                voiceResponder.speak(rePrompt, mix, isOnline = isOnline)
+            }
+        }
+        renderState()
     }
 
     private fun onActionPermissionResult(granted: Boolean, deniedMessage: (org.loka.lite.engine.LanguageMix) -> String) {
@@ -544,11 +657,13 @@ class MainActivity : Activity() {
         }
 
         if (notes.isEmpty()) {
-            AlertDialog.Builder(this)
+            val dialog = AlertDialog.Builder(this)
                 .setTitle("Saved notes")
                 .setMessage("No notes saved yet.")
                 .setPositiveButton("Close", null)
-                .show()
+                .create()
+            dialog.setOnShowListener { styleLokaDialog(dialog) }
+            dialog.show()
             return
         }
 
@@ -561,21 +676,29 @@ class MainActivity : Activity() {
             addView(noteList)
             isFillViewport = false
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Saved notes (${notes.size})")
             .setView(scroll)
             .setPositiveButton("Close", null)
-            .show()
+            .create()
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun styleLokaDialog(dialog: AlertDialog) {
+        dialog.window?.setBackgroundDrawable(roundedSurface(getColor(R.color.loka_surface), dp(24)))
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.loka_teal_dark))
     }
 
     private fun createNoteRow(note: NoteEntity): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundedSurface(getColor(R.color.loka_surface_alt), dp(18))
         }
         row.addView(TextView(this).apply {
             text = note.content
-            textSize = 20f
+            textSize = 17f
             setTextColor(getColor(R.color.loka_navy))
         }, matchWidthWrap())
         row.addView(TextView(this).apply {
@@ -586,6 +709,9 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_muted))
             setPadding(0, dp(4), 0, 0)
         }, matchWidthWrap())
+        row.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        }
         return row
     }
 
@@ -597,7 +723,10 @@ class MainActivity : Activity() {
             "CreateReminder(title=\"${intent.title}\", time=\"$formattedTime\")"
         }
         is LokaIntent.SaveNote -> "SaveNote(content=\"${intent.content}\")"
+        is LokaIntent.DeleteNote -> "DeleteNote(query=\"${intent.query}\")"
+        is LokaIntent.DeleteReminder -> "DeleteReminder(query=\"${intent.query}\")"
         is LokaIntent.OpenApp -> "OpenApp(appQuery=\"${intent.appQuery}\")"
+        is LokaIntent.SearchInApp -> "SearchInApp(app=\"${intent.appQuery}\", query=\"${intent.query}\")"
         is LokaIntent.SendWhatsAppMessage -> "SendWhatsAppMessage(contact=\"${intent.contactQuery}\")"
         is LokaIntent.GetNews -> "GetNews(query=\"${intent.query}\")"
         is LokaIntent.OpenMaps -> "OpenMaps(query=\"${intent.query}\")"
@@ -607,23 +736,29 @@ class MainActivity : Activity() {
     }
 
     private fun renderState() {
-        val (label, buttonLabel, listening) = when (recordingState) {
-            RecordingState.READY -> if (isOnline) Triple("Ready", "Tap to talk", false) else Triple("Offline mode · Ready", "Tap to talk", false)
-            RecordingState.LISTENING -> Triple("Listening… Tap again to stop", "Stop recording", true)
-            RecordingState.PROCESSING -> Triple("Processing…", "Please wait", false)
+        val (label, listening) = when (recordingState) {
+            RecordingState.READY -> (if (isOnline) "Ready" else "Offline mode · Ready") to false
+            RecordingState.LISTENING -> "Listening… Tap again to stop" to true
+            RecordingState.PROCESSING -> "Processing…" to false
         }
         statusText.text = label
-        pushToTalkButton.text = buttonLabel
+        pushToTalkButton.text = when (recordingState) {
+            RecordingState.READY -> "🎙"
+            RecordingState.LISTENING -> "■"
+            RecordingState.PROCESSING -> "…"
+        }
         pushToTalkButton.isEnabled = recordingState != RecordingState.PROCESSING
-        pushToTalkButton.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            getColor(if (listening) R.color.loka_recording else R.color.loka_teal)
-        )
-        pushToTalkButton.contentDescription = if (listening) {
-            "Listening. Tap to stop."
-        } else {
-            "Push to talk. Tap once to start listening and tap again to stop."
+        pushToTalkButton.alpha = if (recordingState == RecordingState.PROCESSING) 0.65f else 1f
+        pushToTalkButton.contentDescription = when (recordingState) {
+            RecordingState.READY -> "Push to talk. Tap once to start listening."
+            RecordingState.LISTENING -> "Listening. Tap to stop."
+            RecordingState.PROCESSING -> "Processing your request."
         }
         statusText.setTextColor(getColor(if (listening) R.color.loka_recording else R.color.loka_navy))
+        statusText.background = roundedSurface(
+            getColor(if (listening) R.color.loka_surface_alt else R.color.loka_surface),
+            dp(24)
+        )
     }
 
     private fun updateConnectivity() {
@@ -641,6 +776,13 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedSurface(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+        setColor(color)
+        cornerRadius = radius.toFloat()
+        setStroke(dp(1), 0x303F426A)
+    }
 
     private fun matchWidthWrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 }

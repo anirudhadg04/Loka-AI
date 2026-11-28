@@ -22,7 +22,7 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite aut
 | :--- | :--- | :--- |
 | **Reminders** | *"Naale morning 10 gantege Mom ge call maadbeku, reminder haaku"* | Saves reminder in SQLite (`LokaDatabase`) and schedules a real notification via `AlarmManager` |
 | **Notes** | *"Remember, buy milk and bread"* | Saves a persistent local note viewable in-app across restarts |
-| **Dynamic App Control** | *"Open Camera"* / *"Open WhatsApp"* | Dynamically queries `PackageManager` across all installed apps with fuzzy/alias matching |
+| **Dynamic App Control** | *"Open Camera"* / *"Open Play Store and search Hi"* | Dynamically launches installed apps; registered capabilities can also pass an action and query into the app |
 | **WhatsApp Message Draft** | *"Open WhatsApp tell Amma hello"* | Looks up contact locally (`READ_CONTACTS`) and opens a `wa.me` pre-fill (user taps Send) |
 | **Nearest Places (Maps)** | *"Nearest medical store"* | Opens Android Maps search (`geo:0,0?q=...`) |
 | **Dynamic Q&A** | *"What is today's date and time?"* | Answers everyday questions naturally in the user's language mix (`sarvam-105b-conversations`) |
@@ -69,6 +69,7 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite aut
 
 ## Documentation
 
+- [ui.md](ui.md) — Visual system and reusable UI guidance for current and future screens.
 - [architecture.md](mdfiles/architecture.md) — Current system architecture, Kotlin module map, `LokaIntent` schema, and privacy/security boundaries.
 - [features.md](mdfiles/features.md) — Built and upcoming capabilities.
 - [implementation.md](mdfiles/implementation.md) — Stage-gated build plan and verification status.

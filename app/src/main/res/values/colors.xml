@@ -1,8 +1,11 @@
 <resources>
-    <color name="loka_background">#F4F7FA</color>
-    <color name="loka_navy">#13243A</color>
-    <color name="loka_muted">#52647A</color>
-    <color name="loka_teal">#087E83</color>
-    <color name="loka_teal_dark">#06666B</color>
-    <color name="loka_recording">#B3261E</color>
+    <color name="loka_background">#080B1B</color>
+    <color name="loka_surface">#171A32</color>
+    <color name="loka_surface_alt">#222540</color>
+    <color name="loka_navy">#F6F5FF</color>
+    <color name="loka_muted">#B8B9D2</color>
+    <color name="loka_teal">#856BFA</color>
+    <color name="loka_teal_dark">#A995FF</color>
+    <color name="loka_cyan">#58C7F7</color>
+    <color name="loka_recording">#FB7185</color>
 </resources>

@@ -19,7 +19,11 @@ class DynamicNluRouter(
         val localResult = localPipeline.process(transcript, sttLanguageCode)
         // The cloud contract returns one intent. Preserve the local parser's multi-action chaining.
         val client = remoteClient
-        if (!isOnline || client == null || localResult.intents.size > 1) return localResult
+        // Preserve deterministic dispatch for registered app capabilities even if the model
+        // collapses a compound open-and-search request into OPEN_APP.
+        if (!isOnline || client == null ||
+            localResult.intents.any { it is LokaIntent.SearchInApp }
+        ) return localResult
 
         return runCatching {
             val localTime = now().format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
