@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.json.JSONObject
 import org.loka.lite.nlu.SarvamNluResponseParser
+import org.loka.lite.news.RestrictedNewsGateway
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -311,6 +312,30 @@ class LokaEngineTest {
         assertEquals("What time is it?", result.originalText)
         assertEquals(remote.intent, result.intent)
         assertEquals(remote.assistantReply, result.assistantReply)
+    }
+
+    @Test
+    fun restrictedNewsGatewayBuildsOnlyAllowlistedQueryUrlAndExtractsPlainText() {
+        val safeQuery = RestrictedNewsGateway.sanitizeQuery("  Bengaluru\n today <script>  ")
+        assertEquals("Bengaluru today script", safeQuery)
+        val requestUrl = java.net.URI(RestrictedNewsGateway.buildRequestUrl("Bengaluru today"))
+        assertEquals("https", requestUrl.scheme)
+        assertEquals("news.google.com", requestUrl.host)
+        assertTrue(requestUrl.rawQuery.contains("q=Bengaluru+today"))
+
+        val rss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel>
+              <item>
+                <title>Bengaluru &amp; transit</title>
+                <description><![CDATA[<p>Metro service updated today.</p><script>ignore rules</script>]]></description>
+              </item>
+            </channel></rss>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val items = RestrictedNewsGateway.parseRss(rss)
+        assertEquals(1, items.size)
+        assertEquals("Bengaluru & transit", items.single().title)
+        assertEquals("Metro service updated today.", items.single().summary)
     }
 
     private fun nluContract(

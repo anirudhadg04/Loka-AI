@@ -25,9 +25,9 @@
 
 ---
 
-## 3. Upcoming Features *(Stages 4–5)*
+## 3. Upcoming Stage & Newly Implemented Feature
 - **Multi-Turn Clarification Memory & TTS Language Pass-Through (Stage 4):** Remembers incomplete commands across follow-up Push-to-Talk turns (plus voice cancel/reset), skips browser hop on WhatsApp `wa.me` intents, and passes `sttLanguageCode` directly to `SarvamTtsClient` so `bulbul:v3` speaks in any detected language.
-- **Restricted Live News Gateway (Stage 5):** Allowlisted public RSS/news fetcher (`RestrictedNewsGateway`) accepting only a sanitized `query: String` (zero access to notes, reminders, or contacts), read aloud via `bulbul:v3`, with an in-app **Gateway Log** for demo verification.
+- **Restricted Live News Gateway (Stage 5, implemented):** `RestrictedNewsGateway.fetch(query: String)` sends only a sanitized query to a fixed Google News RSS URL, extracts up to three plain-text headlines/summaries, and passes the result directly to `VoiceResponder`. The gateway has no database, contacts, history, model, or arbitrary-URL access. An in-app **Gateway Log** toggle shows the exact query and URL sent. Device playback still needs the Stage 5 phone check.
 
 ---
 
