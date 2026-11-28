@@ -27,7 +27,7 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite aut
 | **Nearest Places (Maps)** | *"Nearest medical store"* | Opens Android Maps search (`geo:0,0?q=...`) |
 | **Dynamic Q&A** | *"What is today's date and time?"* | Answers everyday questions naturally in the user's language mix (`sarvam-105b-conversations`) |
 | **Compound Multi-Tasking** | *"Remember buy milk and remind me at 7 to call Mom"* | Splits and executes multiple local actions sequentially |
-| **Live News *(Stage 5 next)*** | *"What's happening in Bengaluru today?"* | Parsed into `GetNews(query)`; isolated `RestrictedNewsGateway` coming in Stage 5 |
+| **Live News** | *"What's happening in Bengaluru today?"* | Fetches a query-specific Google News RSS feed through an isolated gateway, reads up to three plain-text headlines, and logs the exact query/URL |
 
 ---
 
@@ -40,6 +40,7 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite aut
 - **Offline / Fallback Mode (100% On-Device):**
   - Falls back to Android `SpeechRecognizer` (`EXTRA_PREFER_OFFLINE`), the deterministic Kotlin regex engine (`LokaPipeline`), and Android `TextToSpeech`.
   - Saved notes, reminders, and scheduled alarms stay 100% on-device in SQLite.
+- **Restricted News Gateway:** Live-news requests send only the sanitized `GetNews.query` to a fixed HTTPS Google News RSS endpoint. The gateway cannot access contacts, notes, reminders, conversation history, or arbitrary URLs. RSS XML is size-limited and parsed with DTD/external entities disabled; extracted headlines/summaries go directly to the UI/TTS and never return to NLU or action parsing. The optional Gateway Log shows the sanitized query and exact URL requested.
 
 > [!IMPORTANT]
 > **Transparency Note:** Online speech transcription, NLU, and TTS use Sarvam AI's HTTPS APIs (`api.sarvam.ai`). Do not claim speech processing is 100% local while online mode is active; local-only execution applies to storage, device actions, and the offline fallback path.
@@ -68,5 +69,7 @@ Instead of forcing the user to pick a single language in settings, LOKA Lite aut
 
 ## Documentation
 
-- [architecture.md](architecture.md) — Current system architecture, Kotlin module map, `LokaIntent` schema, and privacy/security boundaries.
-- [implementation.md](implementation.md) — Stage-gated build plan (`Stages 1–3` done; `Stages 4–7` remaining).
+- [architecture.md](mdfiles/architecture.md) — Current system architecture, Kotlin module map, `LokaIntent` schema, and privacy/security boundaries.
+- [features.md](mdfiles/features.md) — Built and upcoming capabilities.
+- [implementation.md](mdfiles/implementation.md) — Stage-gated build plan and verification status.
+- [stage2_3_dynamic_nlu_fix.md](stage2_3_dynamic_nlu_fix.md) — NLU contract, privacy boundaries, and online/offline routing.

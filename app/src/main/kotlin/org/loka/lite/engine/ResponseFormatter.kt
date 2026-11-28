@@ -1,5 +1,6 @@
 package org.loka.lite.engine
 
+import org.loka.lite.news.NewsItem
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -191,6 +192,31 @@ class ResponseFormatter(
             LanguageMix.ENGLISH -> "I couldn't complete that action. Please try again."
             LanguageMix.HINGLISH -> "Yeh action nahi ho paaya. Please phir se try kijiye."
             LanguageMix.KANNADA_ENGLISH -> "Ee action maadakke aagalilla. Matte try maadi."
+        }
+
+        fun newsOffline(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Live news needs an internet connection. Please reconnect and try again."
+            LanguageMix.HINGLISH -> "Live news ke liye internet connection chahiye. Connect karke phir try kijiye."
+            LanguageMix.KANNADA_ENGLISH -> "Live news ge internet connection beku. Connect maadi matte try maadi."
+        }
+
+        fun newsUnavailable(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "I couldn't retrieve news right now. Please try again later."
+            LanguageMix.HINGLISH -> "Abhi news nahi mil paayi. Thodi der baad phir try kijiye."
+            LanguageMix.KANNADA_ENGLISH -> "Iga news sigalilla. Swalpa hotte aadmele matte try maadi."
+        }
+
+        fun newsSummary(query: String, items: List<NewsItem>, mix: LanguageMix): String {
+            val headlines = items.take(3).joinToString(". ") { item ->
+                val summary = item.summary.take(160)
+                if (summary.isBlank() || summary.startsWith(item.title, ignoreCase = true)) item.title
+                else "${item.title}. $summary"
+            }
+            return when (mix) {
+                LanguageMix.ENGLISH -> "Here are the latest headlines for $query. $headlines"
+                LanguageMix.HINGLISH -> "$query ki latest headlines yeh hain. $headlines"
+                LanguageMix.KANNADA_ENGLISH -> "$query bagge latest headlines illive. $headlines"
+            }
         }
 
         fun clarifyReminderTime(mix: LanguageMix): String = when (mix) {

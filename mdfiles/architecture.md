@@ -17,8 +17,12 @@ flowchart TD
     OfflineSTT -->|Transcript| LocalEngine["LokaPipeline (100% On-Device)<br/>LanguageMixDetector · RelativeTimeParser · IntentParser"]
     NLU -->|Fallback / Compound| LocalEngine
 
-    NLU -->|Allowlisted LokaIntent| Exec["LocalActionExecutor.kt<br/>Reminders · Notes · PackageManager · WhatsApp · Maps"]
-    LocalEngine -->|Allowlisted LokaIntent| Exec
+    NLU -->|Allowlisted local intent| Exec["LocalActionExecutor.kt<br/>Reminders · Notes · PackageManager · WhatsApp · Maps"]
+    LocalEngine -->|Allowlisted local intent| Exec
+
+    NLU -->|GetNews(query) only| News["RestrictedNewsGateway.kt<br/>Fixed HTTPS RSS endpoint · Sanitized query"]
+    LocalEngine -->|GetNews(query) only| News
+    News -->|Plain-text headlines and summaries only| VoiceOut
 
     Exec --> DB[("LokaDatabase.kt (SQLite)<br/>Notes & Reminders")]
     Exec --> Alarms["ReminderAlarmReceiver.kt<br/>AlarmManager Notifications"]
@@ -28,7 +32,7 @@ flowchart TD
     VoiceOut --> User
 ```
 
-*(Stage 5 will add `RestrictedNewsGateway` as an isolated allowlisted RSS/news fetcher wired only to `GetNews(query)` → `VoiceResponder`.)*
+*The Stage 5 `RestrictedNewsGateway` handles only `GetNews(query)` and passes extracted plain text to `VoiceResponder`.*
 
 ---
 
@@ -49,6 +53,9 @@ flowchart TD
   - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch (fuzzy + alias matching), `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
   - `LokaDatabase.kt` — Local SQLite storage (`NoteEntity`, `ReminderEntity`).
   - `ReminderAlarmReceiver.kt` — `BroadcastReceiver` firing local reminder notifications.
+- **`news/`**:
+  - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, does not follow redirects, caps feed size, and disables DTD/external-entity processing. It extracts plain-text headline/summary pairs and returns the exact query and URL for the Gateway Log.
+- **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. It sends only extracted plain text to the response/TTS path. RSS content is never fed to `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
 
 ---
 
@@ -85,3 +92,4 @@ sealed class LokaIntent {
 | **Unauthorized device actions** | No root, no shell execution, no `AccessibilityService`; Kotlin strictly executes only allowlisted `LokaIntent` variants. |
 | **Auto-sending messages** | WhatsApp opens `wa.me` pre-fill only; user always reviews and taps Send. |
 | **API key exposure** | `SARVAM_API_KEY` is read from gitignored `.env` into `BuildConfig` at build time. |
+| **News request privacy / SSRF** | `RestrictedNewsGateway` takes only a sanitized query and builds a URL on one fixed HTTPS host/path. Redirects are disabled; no user-supplied URL or private local data can be sent. Gateway Log exposes the exact query and URL. |

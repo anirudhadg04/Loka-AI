@@ -58,20 +58,23 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 - `.\gradlew.bat testDebugUnitTest assembleDebug` passes.
 - Saying an incomplete command (e.g., *"Remind me to call Mom"* or *"Send a WhatsApp message"*) asks for the missing detail aloud, and the spoken follow-up completes the action.
 
-> **Stop & Wait Gate:** Report unit test results and on-device multi-turn voice verification on `SM-E156B`. Wait for approval before Stage 5.
+> **Stop & Wait Gate:** Stage 4 remains pending its unit tests and on-device multi-turn voice check on `SM-E156B`. Stage 5 was implemented separately at the user's explicit request; complete Stage 4 as its own task before treating the stages as fully sequential.
 
 ---
 
 ### Stage 5: Restricted Network Gateway (Live News)
+**Status: IMPLEMENTED — Pending phone playback check**
 **Goal:** Fetch live public news summaries through an isolated, allowlisted gateway that cannot access private user data.
 
 **Tasks:**
 1. Implement `RestrictedNewsGateway` with:
-   - A hardcoded allowlist of public news/RSS endpoints (e.g., Bengaluru/India feeds).
+   - A fixed HTTPS Google News RSS search endpoint with India edition parameters; no caller-provided URLs or redirect following.
    - A strict input contract accepting **only** `query: String` (zero access to `LokaDatabase`, `ContactsContract`, or conversation history).
-   - HTML/script stripping and plain-text headline/summary extraction.
+   - Query sanitization, feed-size limit, DTD/external-entity protections, HTML/script stripping, and plain-text extraction of up to three headlines/summaries.
 2. Wire `GetNews(query)` to `RestrictedNewsGateway` and pass the plain-text summary directly to `VoiceResponder`—**never** back into `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
-3. Add a lightweight **Gateway Log** toggle/dialog in `MainActivity` for the demo showing the exact outbound URL/query sent.
+3. Add a lightweight **Gateway Log** toggle in `MainActivity` showing the exact sanitized query and outbound URL sent, including failed network requests.
+
+**Implemented:** `RestrictedNewsGateway` has no app context or private-data dependency. `GetNews(query)` runs on a background executor; the plain-text result is sent directly through `VoiceResponder` and is never passed back to NLU, the intent parser, or local device actions. Unit coverage checks the fixed host/query URL and RSS plain-text parsing. A live read-only request to the Bengaluru Google News RSS endpoint returned HTTP 200 during implementation; device TTS playback remains to be checked.
 
 **Exit Criteria / Verification:**
 - Asking *"What's happening in Bengaluru today?"* fetches real news from an allowlisted feed and reads a concise summary aloud via `bulbul:v3`.

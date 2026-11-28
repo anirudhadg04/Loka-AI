@@ -32,6 +32,8 @@ import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.ParsedUtterance
 import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.nlu.SarvamNluClient
+import org.loka.lite.news.NewsFetchResult
+import org.loka.lite.news.RestrictedNewsGateway
 import org.loka.lite.speech.SpeechToTextManager
 import org.loka.lite.speech.VoiceResponder
 import org.loka.lite.storage.NoteEntity
@@ -66,6 +68,8 @@ class MainActivity : Activity() {
         remoteClient = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let(::SarvamNluClient)
     )
     private val nluExecutor = Executors.newSingleThreadExecutor()
+    private val newsExecutor = Executors.newSingleThreadExecutor()
+    private val restrictedNewsGateway = RestrictedNewsGateway()
     private val intentTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
 
     private lateinit var localActionExecutor: LocalActionExecutor
@@ -77,6 +81,8 @@ class MainActivity : Activity() {
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
     private lateinit var notesButton: Button
+    private lateinit var gatewayLogToggleButton: Button
+    private lateinit var gatewayLogText: TextView
     private lateinit var connectivityManager: ConnectivityManager
     private val actionResponseFormatter = ResponseFormatter()
     private var pendingActionSequence: ActionSequence? = null
@@ -139,6 +145,7 @@ class MainActivity : Activity() {
         speechToTextManager.destroy()
         voiceResponder.destroy()
         nluExecutor.shutdownNow()
+        newsExecutor.shutdownNow()
         localActionExecutor.close()
         super.onDestroy()
     }
@@ -251,6 +258,31 @@ class MainActivity : Activity() {
             topMargin = dp(12)
         })
 
+        gatewayLogToggleButton = Button(this).apply {
+            text = "Show Gateway Log"
+            textSize = 16f
+            isAllCaps = false
+            contentDescription = "Show the exact sanitized query and URL used for the last news request"
+            setOnClickListener {
+                val show = gatewayLogText.visibility != View.VISIBLE
+                gatewayLogText.visibility = if (show) View.VISIBLE else View.GONE
+                gatewayLogToggleButton.text = if (show) "Hide Gateway Log" else "Show Gateway Log"
+            }
+        }
+        content.addView(gatewayLogToggleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)).apply {
+            topMargin = dp(8)
+        })
+        gatewayLogText = TextView(this).apply {
+            text = "No news request has been sent."
+            textSize = 14f
+            setTextColor(getColor(R.color.loka_muted))
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundResource(R.drawable.conversation_card)
+            visibility = View.GONE
+        }
+        content.addView(gatewayLogText, matchWidthWrap())
+
         return scroll
     }
 
@@ -347,6 +379,16 @@ class MainActivity : Activity() {
         val sequence = pendingActionSequence ?: return
         while (sequence.nextActionIndex < sequence.actions.size) {
             val action = sequence.actions[sequence.nextActionIndex]
+            if (action is LokaIntent.GetNews) {
+                if (!isOnline) {
+                    sequence.responses += ResponseFormatter.newsOffline(sequence.utterance.languageMix)
+                    sequence.allActionsSucceeded = false
+                    sequence.nextActionIndex++
+                    continue
+                }
+                fetchNews(sequence, action)
+                return
+            }
             when (action) {
                 is LokaIntent.CreateReminder -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -377,7 +419,9 @@ class MainActivity : Activity() {
             sequence.nextActionIndex++
         }
 
-        val spokenResponse = if (sequence.allActionsSucceeded && sequence.preferredReply != null) {
+        val spokenResponse = if (sequence.allActionsSucceeded &&
+            sequence.actions.none { it is LokaIntent.GetNews } && sequence.preferredReply != null
+        ) {
             sequence.preferredReply
         } else {
             sequence.responses.joinToString(" ")
@@ -385,6 +429,41 @@ class MainActivity : Activity() {
         responseText.text = spokenResponse
         voiceResponder.speak(spokenResponse, sequence.utterance.languageMix, isOnline = isOnline)
         pendingActionSequence = null
+    }
+
+    private fun fetchNews(sequence: ActionSequence, action: LokaIntent.GetNews) {
+        responseText.text = "Fetching live headlines…"
+        recordingState = RecordingState.PROCESSING
+        renderState()
+        newsExecutor.execute {
+            val result = restrictedNewsGateway.fetch(action.query)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || pendingActionSequence !== sequence) return@runOnUiThread
+                recordingState = RecordingState.READY
+                when (result) {
+                    is NewsFetchResult.Success -> {
+                        gatewayLogText.text = "Query sent: ${result.query}\nURL sent: ${result.requestUrl}"
+                        sequence.responses += ResponseFormatter.newsSummary(
+                            result.query,
+                            result.items,
+                            sequence.utterance.languageMix
+                        )
+                    }
+                    is NewsFetchResult.Failure -> {
+                        gatewayLogText.text = if (result.requestUrl.isBlank()) {
+                            "No request sent. The news query was empty after sanitization."
+                        } else {
+                            "Query sent: ${result.query}\nURL sent: ${result.requestUrl}\nResult: ${result.reason.name.lowercase(Locale.ROOT)}"
+                        }
+                        sequence.responses += ResponseFormatter.newsUnavailable(sequence.utterance.languageMix)
+                        sequence.allActionsSucceeded = false
+                    }
+                }
+                sequence.nextActionIndex++
+                runNextAction()
+                renderState()
+            }
+        }
     }
 
     private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): ActionResult = try {
