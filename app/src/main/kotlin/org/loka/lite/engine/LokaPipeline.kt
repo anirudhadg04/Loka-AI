@@ -8,9 +8,14 @@ import java.time.ZoneId
  */
 class LokaPipeline(
     private val clock: () -> Long = { System.currentTimeMillis() },
-    private val zoneId: ZoneId = ZoneId.systemDefault()
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val installedAppNamesProvider: () -> List<String> = { emptyList() }
 ) {
-    private val intentParser = IntentParser(clock = clock, zoneId = zoneId)
+    private val intentParser = IntentParser(
+        clock = clock,
+        zoneId = zoneId,
+        installedAppNamesProvider = installedAppNamesProvider
+    )
     private val responseFormatter = ResponseFormatter(clock = clock, zoneId = zoneId)
 
     fun process(transcript: String, sttLanguageCode: String? = null): ParsedUtterance {
@@ -32,5 +37,34 @@ class LokaPipeline(
             formattedResponse = response,
             intents = intents
         )
+    }
+}
+
+/** Tracks an active multi-turn clarification request across Push-to-Talk turns. */
+class ClarificationSession {
+    data class PendingContext(
+        val originalUtterance: String,
+        val languageMix: LanguageMix,
+        val sttLanguageCode: String?
+    )
+
+    var pending: PendingContext? = null
+        private set
+
+    fun start(originalUtterance: String, languageMix: LanguageMix, sttLanguageCode: String?) {
+        pending = PendingContext(originalUtterance.trim(), languageMix, sttLanguageCode)
+    }
+
+    fun clear() {
+        pending = null
+    }
+
+    fun isCancellation(reply: String): Boolean = Regex(
+        """(?i)\b(cancel|never\s+mind|nevermind|stop|forget\s+it|leave\s+it|beda|rehne\s+do|mat\s+karo|chhodo|chodo)\b|(?<!\p{L})(?:नहीं|नही|मत\s+करो|रहने\s+दो|छोड़ो|ಬೇಡ|ಇಲ್ಲ|வேண்டாம்|వద్దు|വേണ്ട)(?!\p{L})"""
+    ).containsMatchIn(reply.trim())
+
+    fun mergeFollowUp(followUp: String): String {
+        val base = pending?.originalUtterance.orEmpty()
+        return if (base.isEmpty()) followUp.trim() else "$base. ${followUp.trim()}"
     }
 }

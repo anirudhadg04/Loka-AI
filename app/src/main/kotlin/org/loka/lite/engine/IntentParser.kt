@@ -8,7 +8,8 @@ import java.time.ZoneId
  */
 class IntentParser(
     private val clock: () -> Long = { System.currentTimeMillis() },
-    private val zoneId: ZoneId = ZoneId.systemDefault()
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val installedAppNamesProvider: () -> List<String> = { emptyList() }
 ) {
     private val reminderCueRegex = Regex(
         """(?i)\b(remind|reminder|reminders|yaad\s+dila(?:na|\s+do|\s+dena)?|nenapu\s+maad(?:u|i)|nenapu\s+mad(?:u|i)|alarm)\b|(?<!\p{L})(?:याद\s+दिला(?:ना|\s+दो|\s+देना)?|रिमाइंडर|रिमाइंड|ನೆನಪು\s+ಮಾಡ(?:ು|ಿ)|ರಿಮೈಂಡರ್)(?!\p{L})"""
@@ -40,19 +41,34 @@ class IntentParser(
     private val whatsAppActionRegex = Regex(
         """(?i)\b(tell|message|text|send|say|bolo|batao|bhejo|bhejna|kalsu|kalisu|kalisi)\b|(?<!\p{L})(?:भेजो|बताओ|ಬರೆ|ಕಳುಹಿಸು|ಕಳಿಸು)(?!\p{L})"""
     )
-    private val playStoreSearchRegexes = listOf(
+    private val appSearchRegexes = listOf(
         Regex(
-            """(?is)^\s*(?:(?:open|launch|start)\s+)?(?:the\s+)?(?:google\s+)?play\s*store[\s,:-]+(?:(?:and|aur)[\s,:-]+)?(?:search|find)\s+(?:for\s+)?(?<query>.+?)\s*$"""
+            """(?is)^\s*(?:(?:open|launch|start)\s+)?(?:the\s+)?(?<app>[a-z0-9\s]{2,40}?)[\s,:-]+(?:(?:and|aur)[\s,:-]+)?(?:open\s+(?:a\s+)?new\s+tab[\s,:-]+(?:and\s+)?)?(?:search|find|look)(?:\s+up)?(?:\s+for)?\s+(?<query>.+?)\s*$"""
         ),
         Regex(
-            """(?is)^\s*(?:search|find)\s+(?:for\s+)?(?<query>.+?)\s+(?:in|on)\s+(?:google\s+)?play\s*store\s*$"""
+            """(?is)^\s*(?:search|find)(?:\s+up)?(?:\s+for)?\s+(?<query>.+?)\s+(?:in|on)\s+(?<app>[a-z0-9\s]{2,40}?)\s*$"""
         ),
         Regex(
-            """(?is)^\s*(?:search|find)\s+(?:(?:in|on)\s+)?(?:google\s+)?play\s*store\s+(?:for\s+)?(?<query>.+?)\s*$"""
+            """(?is)^\s*(?:search|find)\s+(?:(?:in|on)\s+)?(?<app>[a-z0-9\s]{2,40}?)\s+(?:for\s+)?(?<query>.+?)\s*$"""
         ),
         Regex(
-            """(?is)^\s*(?:open\s+)?(?:google\s+)?play\s*store\s+(?:khol(?:o)?|khol\s+do)?\s*(?:aur|and)\s+(?<query>.+?)\s+search\s+(?:karo|kar\s+do)\s*$"""
+            """(?is)^\s*(?:open\s+)?(?<app>[a-z0-9\s]{2,40}?)\s+(?:khol(?:o)?|khol\s+do)?\s*(?:aur|and)\s+(?<query>.+?)\s+search\s+(?:karo|kar\s+do)\s*$"""
         )
+    )
+    private val uiGoalCueRegex = Regex(
+        """(?i)\b(click|tap|press|select|scroll|type|enter|toggle|enable|disable|turn\s+(?:on|off)|switch\s+(?:on|off)|change|find|locate|look\s+for|check|scan|download|export|update|set\s+up|configure|create|add|edit|view|show|play|visit|go\s+to|search|filter|sort)\b"""
+    )
+    private val implicitUiLocationRegex = Regex(
+        """(?i)\b(where|how\s+do\s+i)\b.*\b(battery\s+usage|settings?|preferences?|account|report|profile\s+picture|option|menu|notification)\b"""
+    )
+    private val openAppWorkflowRegex = Regex(
+        """(?is)^\s*(?:please\s+)?(?:open|launch|start|go\s+(?:to|into))\s+(?:the\s+)?(?<app>[\p{L}\p{N}][\p{L}\p{N} &'-]{0,40}?)(?:\s+app)?(?:\s*[.,;:]+\s*|\s+(?:and|then|aur)\s+)(?<rest>.+?)\s*[.!?]*\s*$"""
+    )
+    private val openAppAndUiGoalRegex = Regex(
+        """(?is)^\s*(?:please\s+)?(?:open|launch|start)\s+(?<app>[\p{L}\p{N}][\p{L}\p{N} .&'-]{1,50}?)\s+(?:and|then|aur)\s+(?<goal>.+?)\s*[.!?]*\s*$"""
+    )
+    private val uiGoalInAppRegex = Regex(
+        """(?is)^\s*(?<goal>.+?)\s+(?:in|inside|within|on)\s+(?<app>this\s+app|the\s+current\s+app|current\s+app|[\p{L}\p{N}][\p{L}\p{N} .&'-]{1,50}?)\s*[.!?]*\s*$"""
     )
     private val englishWhatsAppMessageRegex = Regex(
         """(?is)\b(?:tell|message|text)\s+(?<contact>.+?)\s+(?:that|saying|i\s+said)\s+(?<message>.+)$"""
@@ -84,7 +100,11 @@ class IntentParser(
         if (trimmed.isEmpty()) return listOf(parse(trimmed, languageMix))
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return listOf(it) }
-        parsePlayStoreSearch(trimmed)?.let { return listOf(it) }
+        val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
+        if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
+                appSearch.appQuery.contains("play store", ignoreCase = true))) return listOf(appSearch)
+        parseUiAutomate(trimmed, languageMix)?.let { return listOf(it) }
+        appSearch?.let { return listOf(it) }
 
         for (separator in compoundSeparatorRegex.findAll(trimmed)) {
             val firstClause = trimmed.substring(0, separator.range.first).trim()
@@ -106,7 +126,11 @@ class IntentParser(
         }
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return it }
-        parsePlayStoreSearch(trimmed)?.let { return it }
+        val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
+        if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
+                appSearch.appQuery.contains("play store", ignoreCase = true))) return appSearch
+        parseUiAutomate(trimmed, languageMix)?.let { return it }
+        appSearch?.let { return it }
 
         val now = clock()
         if (deleteCueRegex.containsMatchIn(trimmed)) {
@@ -175,15 +199,95 @@ class IntentParser(
         return LokaIntent.SendWhatsAppMessage(contact, message)
     }
 
-    private fun parsePlayStoreSearch(text: String): LokaIntent.SearchInApp? {
-        val query = playStoreSearchRegexes.asSequence()
-            .mapNotNull { it.matchEntire(text)?.groups?.get("query")?.value }
-            .firstOrNull()
-            ?.trim()
-            ?.trim('"', '\'', '‘', '’', '“', '”', ' ', ',', '.', '!', '?')
-            .orEmpty()
-        if (query.isEmpty()) return null
-        return LokaIntent.SearchInApp(appQuery = "Google Play Store", query = query)
+    private fun parseAppSearch(text: String): LokaIntent.SearchInApp? {
+        for (regex in appSearchRegexes) {
+            val match = regex.matchEntire(text) ?: continue
+            val rawApp = match.groups["app"]?.value?.trim().orEmpty()
+            val query = match.groups["query"]?.value
+                ?.trim()
+                ?.trim('"', '\'', '‘', '’', '“', '”', ' ', ',', '.', '!', '?')
+                .orEmpty()
+            if (rawApp.isEmpty() || query.isEmpty()) continue
+            val normalized = rawApp.lowercase().filter(Char::isLetterOrDigit)
+            val canonicalApp = if (normalized in setOf("playstore", "googleplay", "googleplaystore")) {
+                "Google Play Store"
+            } else {
+                rawApp
+            }
+            return LokaIntent.SearchInApp(appQuery = canonicalApp, query = query)
+        }
+        return null
+    }
+
+    private fun isMultiStepInAppWorkflow(text: String): Boolean =
+        Regex("""(?i)(?:\.|;|\b(?:inside|within|in\s+that|new\s+tab|and\s+then|as\s+a\s+site)\b)""").containsMatchIn(text) &&
+            openAppWorkflowRegex.containsMatchIn(text)
+
+    private fun parseUiAutomate(text: String, languageMix: LanguageMix = LanguageMix.ENGLISH): LokaIntent.UiAutomate? {
+        val cleaned = text.trim().removePrefix("please ").trim().trimEnd('.', '!', '?')
+        if (reminderCueRegex.containsMatchIn(cleaned) && RelativeTimeParser.parse(cleaned, clock(), zoneId) != null) return null
+
+        val workflow = openAppWorkflowRegex.matchEntire(cleaned)
+        if (workflow != null) {
+            val app = workflow.groups["app"]?.value?.trim().orEmpty()
+            val rawRest = workflow.groups["rest"]?.value?.trim().orEmpty()
+            val strippedRest = rawRest
+                .replace(Regex("""(?i)^(?:inside|within|in)\s+${Regex.escape(app)}[\s,.:;-]+"""), "")
+                .replace(Regex("""(?i)^(?:inside|within|in)\s+(?:that\s+app|the\s+app|it)[\s,.:;-]+"""), "")
+                .trim()
+            val isInAppContext = Regex("""(?i)^(?:inside|within|in\s+(?:that|the\s+app|it)|${Regex.escape(app)})""").containsMatchIn(rawRest) ||
+                isMultiStepInAppWorkflow(cleaned)
+            val separateLokaDomainTask = !isInAppContext && (
+                reminderCueRegex.containsMatchIn(strippedRest) ||
+                    noteCueRegex.containsMatchIn(strippedRest) ||
+                    newsCueRegex.containsMatchIn(strippedRest) ||
+                    (whatsAppCueRegex.containsMatchIn(strippedRest) && whatsAppActionRegex.containsMatchIn(strippedRest))
+                )
+            if (!separateLokaDomainTask && app.isNotEmpty() && strippedRest.isNotEmpty() &&
+                (uiGoalCueRegex.containsMatchIn(strippedRest) || isInAppContext)
+            ) {
+                return LokaIntent.UiAutomate(app, strippedRest)
+            }
+        }
+
+        val openAndGoal = openAppAndUiGoalRegex.matchEntire(cleaned)
+        if (openAndGoal != null) {
+            val app = openAndGoal.groups["app"]?.value?.trim().orEmpty()
+            val goal = openAndGoal.groups["goal"]?.value?.trim().orEmpty()
+            if (app.isNotEmpty() && goal.isNotEmpty() && uiGoalCueRegex.containsMatchIn(goal)) {
+                return LokaIntent.UiAutomate(app, goal)
+            }
+        }
+
+        val goalInApp = uiGoalInAppRegex.matchEntire(cleaned)
+        if (goalInApp != null) {
+            val app = goalInApp.groups["app"]?.value?.trim().orEmpty()
+            val goal = goalInApp.groups["goal"]?.value?.trim().orEmpty()
+            if (goal.isNotEmpty() && uiGoalCueRegex.containsMatchIn(goal)) {
+                val resolvedApp = if (app.equals("this app", true) || app.contains("current app", true)) "" else app
+                return LokaIntent.UiAutomate(resolvedApp, goal)
+            }
+        }
+
+        if (!uiGoalCueRegex.containsMatchIn(cleaned) && !implicitUiLocationRegex.containsMatchIn(cleaned)) return null
+        val instruction = cleaned
+            .replace(Regex("(?i)^can\\s+you\\s+|^could\\s+you\\s+|^i\\s+want\\s+to\\s+"), "")
+            .trim()
+        val mentionedApp = resolveMentionedInstalledApp(instruction).orEmpty()
+        return instruction.takeIf(String::isNotEmpty)?.let { LokaIntent.UiAutomate(mentionedApp, it) }
+    }
+
+    private fun resolveMentionedInstalledApp(text: String): String? {
+        val installed = installedAppNamesProvider()
+        if (installed.isEmpty()) return null
+        return installed
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .sortedByDescending { it.length }
+            .firstOrNull { appName ->
+                Regex("(?i)(?<!\\p{L})${Regex.escape(appName)}(?!\\p{L})").containsMatchIn(text)
+            }
     }
 
     private fun extractDeleteQuery(original: String, isReminder: Boolean): String {

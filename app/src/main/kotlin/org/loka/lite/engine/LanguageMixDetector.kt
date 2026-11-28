@@ -39,7 +39,7 @@ object LanguageMixDetector {
     )
 
     private val hinglishWeakMarkers = setOf(
-        "ko", "ka", "ki", "ke", "se", "par", "pe", "tha", "thi", "lo", "do"
+        "ko", "ka", "ki", "ke", "se", "par", "pe", "tha", "thi", "lo"
     )
 
     private val phraseBonusKannada = listOf(
@@ -85,8 +85,8 @@ object LanguageMixDetector {
         }
 
         return when {
-            kannadaScore >= 2 && kannadaScore >= hinglishScore -> LanguageMix.KANNADA_ENGLISH
-            hinglishScore >= 2 -> LanguageMix.HINGLISH
+            kannadaScore >= 3 && kannadaScore >= hinglishScore -> LanguageMix.KANNADA_ENGLISH
+            hinglishScore >= 3 -> LanguageMix.HINGLISH
             else -> LanguageMix.ENGLISH
         }
     }

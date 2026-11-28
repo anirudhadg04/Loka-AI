@@ -15,6 +15,7 @@ sealed class LokaIntent {
     data class DeleteReminder(val query: String) : LokaIntent()
     data class OpenApp(val appQuery: String) : LokaIntent()
     data class SearchInApp(val appQuery: String, val query: String) : LokaIntent()
+    data class UiAutomate(val appQuery: String, val instruction: String) : LokaIntent()
     data class SendWhatsAppMessage(val contactQuery: String, val message: String) : LokaIntent()
     data class GetNews(val query: String) : LokaIntent()
     data class OpenMaps(val query: String) : LokaIntent()

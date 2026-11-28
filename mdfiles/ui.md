@@ -36,7 +36,10 @@ Use the dark navy background as the default canvas. Cards may use a slightly lig
 
 ## Components and interaction
 
-- **Primary voice action:** Large, centered, circular control with a violet-to-cyan treatment. Its accessible label must describe the action and current state. Show an explicit visual change while listening and disable it while processing.
+- **Primary voice action:** Large, centered, circular control with a violet-to-cyan treatment. Its accessible label must describe the action and current state. Show an explicit visual change while listening. During in-app navigation, keep it enabled as a Stop control and announce that state; disable it during other processing.
+- **Assistant language:** Make the greeting a clear, accessible entry point to a scrollable language picker. List only languages supported across the configured speech and voice APIs and persist the choice. English is the default.
+
+The current shared language list is English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu. Keep this list centralized in `AssistantLanguage.kt`; do not offer languages supported by only one of the configured services.
 - **Status:** Place a compact status chip near the primary action. Distinguish ready, offline-ready, listening, and processing with text as well as color.
 - **Conversation card:** Group recognized words, intent/understanding details, and LOKA's response into a padded rounded card. Keep labels visually secondary to the content.
 - **Secondary actions:** Use dark rounded cards or pills with comfortable touch targets. Keep these below the primary action and use action-oriented text.
@@ -54,6 +57,7 @@ Use the dark navy background as the default canvas. Cards may use a slightly lig
 ## Current implementation map
 
 - `MainActivity` builds the voice-first home screen, conversation card, saved-notes dialog, and optional news connection log.
+- During app navigation, the status and response area show progress; the primary voice control becomes an accessible Stop action. Consequential actions pause and ask for a separate exact voice confirmation.
 - `app/src/main/res/values/colors.xml` contains the color tokens.
 - `app/src/main/res/drawable/` contains the screen background and shared card/button surfaces.
 

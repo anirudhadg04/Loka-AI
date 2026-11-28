@@ -16,13 +16,18 @@ class SarvamTtsClient(private val apiKey: String) {
     companion object {
         private const val ENDPOINT = "https://api.sarvam.ai/text-to-speech"
         private const val MODEL = "bulbul:v3"
-        private const val SPEAKER = "priya"
+        private const val SPEAKER = "shubh"
         private const val SAMPLE_RATE = 22050
         private const val TIMEOUT_MS = 15_000
     }
 
-    fun synthesizeWav(text: String, languageMix: LanguageMix): ByteArray {
-        val targetLang = when (languageMix) {
+    fun synthesizeWav(
+        text: String,
+        languageMix: LanguageMix,
+        preferredLanguageCode: String? = null
+    ): ByteArray {
+        val normalizedPreferred = AssistantLanguage.fromCode(preferredLanguageCode)?.code
+        val targetLang = normalizedPreferred ?: when (languageMix) {
             LanguageMix.ENGLISH -> "en-IN"
             LanguageMix.HINGLISH -> "hi-IN"
             LanguageMix.KANNADA_ENGLISH -> "kn-IN"

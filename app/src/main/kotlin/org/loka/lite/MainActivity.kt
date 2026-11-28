@@ -1,9 +1,14 @@
 package org.loka.lite
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -14,31 +19,60 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import org.loka.lite.BuildConfig
+import org.loka.lite.accessibility.LokaAccessibilityService
+import org.loka.lite.accessibility.ScreenSnapshot
+import org.loka.lite.accessibility.UiActionRecord
+import org.loka.lite.accessibility.UiActionType
+import org.loka.lite.accessibility.UiAutomationPolicy
+import org.loka.lite.accessibility.UiAutomationRunState
+import org.loka.lite.accessibility.UiPlanStatus
+import org.loka.lite.accessibility.UiStepPlan
 import org.loka.lite.actions.LocalActionExecutor
 import org.loka.lite.actions.InAppSearchResult
 import org.loka.lite.actions.WhatsAppOpenResult
+import org.loka.lite.device.DeviceCapabilityManager
+import org.loka.lite.engine.ClarificationSession
 import org.loka.lite.engine.DynamicNluRouter
+import org.loka.lite.engine.LanguageMix
+import org.loka.lite.engine.LanguageMixDetector
 import org.loka.lite.engine.LokaIntent
 import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.ParsedUtterance
 import org.loka.lite.engine.ResponseFormatter
+import org.loka.lite.execution.ExecutionCoordinator
+import org.loka.lite.execution.ExecutionOutcomeStatus
+import org.loka.lite.execution.ExecutionVerifier
 import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.news.NewsFetchResult
 import org.loka.lite.news.RestrictedNewsGateway
 import org.loka.lite.speech.SpeechToTextManager
+import org.loka.lite.speech.AssistantLanguage
+import org.loka.lite.speech.UiCopy
+import org.loka.lite.speech.UiStrings
 import org.loka.lite.speech.VoiceResponder
 import org.loka.lite.storage.NoteEntity
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -49,24 +83,62 @@ class MainActivity : Activity() {
         private const val MICROPHONE_PERMISSION_REQUEST = 1001
         private const val NOTIFICATION_PERMISSION_REQUEST = 1002
         private const val CONTACTS_PERMISSION_REQUEST = 1003
+        private const val LANGUAGE_PREFERENCE_KEY = "assistant_language"
+        private const val CHAT_HISTORY_KEY = "chat_history_json"
+        private const val CHAT_THREADS_KEY = "chat_threads_json"
+        private const val ACTIVE_CHAT_ID_KEY = "active_chat_id"
+        private const val MAX_CHAT_MESSAGES = 30
+        private const val UI_AUTOMATION_TIMEOUT_MS = 180_000L
+        private const val UI_AUTOMATION_APP_WAIT_MS = 8_000L
     }
 
     private enum class RecordingState { READY, LISTENING, PROCESSING }
+    private enum class WorkspaceTab { ACTIONS, CHAT }
+
+    private data class ChatEntry(val role: String, val text: String)
+    private data class ChatThread(
+        val id: String,
+        var title: String,
+        val messages: MutableList<ChatEntry> = mutableListOf()
+    )
 
     private var recordingState = RecordingState.READY
+    private var activeTab = WorkspaceTab.ACTIONS
     private var isOnline = true
+    private var isChatSending = false
+    private val chatThreads = mutableListOf<ChatThread>()
+    private var activeChatId: String = ""
     private val recordingTimeoutHandler = Handler(Looper.getMainLooper())
     private val recordingLimitRunnable = Runnable {
         if (recordingState == RecordingState.LISTENING) {
-            transcriptText.text = "Maximum clip length reached. Transcribing with Sarvam AI…"
+            transcriptText.visibility = View.VISIBLE
+            transcriptText.text = "Maximum clip length reached. Transcribing…"
             stopListening()
         }
     }
 
-    private val pipeline = LokaPipeline()
+    private lateinit var deviceCapabilityManager: DeviceCapabilityManager
+    private lateinit var executionVerifier: ExecutionVerifier
+    private lateinit var executionCoordinator: ExecutionCoordinator
+    private val pipeline = LokaPipeline(
+        installedAppNamesProvider = {
+            if (::deviceCapabilityManager.isInitialized) {
+                deviceCapabilityManager.currentProfile().installedAppNames()
+            } else {
+                emptyList()
+            }
+        }
+    )
+    private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
+    private val selectedAssistantLanguage: AssistantLanguage
+        get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
+    private val sarvamClient: SarvamNluClient? = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let { key ->
+        SarvamNluClient(key, preferredLanguageCode = { selectedAssistantLanguage.code })
+    }
     private val nluRouter = DynamicNluRouter(
         localPipeline = pipeline,
-        remoteClient = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let(::SarvamNluClient)
+        remoteClient = sarvamClient,
+        allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI }
     )
     private val nluExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
@@ -77,22 +149,58 @@ class MainActivity : Activity() {
     private lateinit var speechToTextManager: SpeechToTextManager
     private lateinit var voiceResponder: VoiceResponder
     private lateinit var statusText: TextView
-    private lateinit var pushToTalkButton: Button
+    private lateinit var statusDot: View
+    private lateinit var languagePreferenceButton: TextView
+    private lateinit var actionsTabButton: TextView
+    private lateinit var chatTabButton: TextView
+    private lateinit var actionsPane: ScrollView
+    private lateinit var chatPane: LinearLayout
+    private lateinit var pushToTalkButton: ImageButton
+    private lateinit var micHaloView: View
+    private lateinit var micCaptionText: TextView
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
     private lateinit var notesButton: Button
     private lateinit var gatewayLogToggleButton: Button
     private lateinit var gatewayLogText: TextView
+    private lateinit var memoryBadge: TextView
+    private lateinit var chatThreadButton: TextView
+    private lateinit var clearChatButton: TextView
+    private lateinit var chatScrollView: ScrollView
+    private lateinit var chatMessagesLayout: LinearLayout
+    private lateinit var chatInputEdit: EditText
+    private lateinit var chatMicButton: ImageButton
+    private lateinit var chatSendButton: ImageButton
+    private var micPulseAnimator: ObjectAnimator? = null
     private lateinit var connectivityManager: ConnectivityManager
     private val actionResponseFormatter = ResponseFormatter()
     private var pendingActionSequence: ActionSequence? = null
     private var awaitingDeleteConfirmation: Boolean = false
+    private val clarificationSession = ClarificationSession()
+    @Volatile private var uiAutomationActive = false
+    @Volatile private var uiAutomationCancelRequested = false
+    private var pendingUiConfirmation: PendingUiConfirmation? = null
+
+    private data class PendingUiConfirmation(
+        val sequence: ActionSequence,
+        val action: LokaIntent.UiAutomate,
+        val targetPackage: String,
+        val snapshot: ScreenSnapshot,
+        val plan: UiStepPlan
+    )
+
+    private data class UiAutomationOutcome(
+        val response: String,
+        val succeeded: Boolean,
+        val confirmation: PendingUiConfirmation? = null
+    )
 
     private data class ActionSequence(
         val utterance: ParsedUtterance,
         val actions: List<LokaIntent>,
         val preferredReply: String?,
+        val sttLanguageCode: String? = null,
         val responses: MutableList<String> = mutableListOf(),
         var nextActionIndex: Int = 0,
         var allActionsSucceeded: Boolean = true
@@ -109,6 +217,17 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         localActionExecutor = LocalActionExecutor(applicationContext)
+        deviceCapabilityManager = DeviceCapabilityManager(applicationContext)
+        executionVerifier = ExecutionVerifier(
+            foregroundPackageReader = { LokaAccessibilityService.instance?.foregroundPackageName() },
+            foregroundSnapshotReader = { LokaAccessibilityService.instance?.captureScreenNodes() }
+        )
+        executionCoordinator = ExecutionCoordinator(
+            deviceCapabilityManager = deviceCapabilityManager,
+            localActionExecutor = localActionExecutor,
+            verifier = executionVerifier
+        )
+        deviceCapabilityManager.refreshProfile()
         voiceResponder = VoiceResponder(applicationContext)
         window.statusBarColor = getColor(R.color.loka_background)
         window.navigationBarColor = getColor(R.color.loka_background)
@@ -118,20 +237,41 @@ class MainActivity : Activity() {
         speechToTextManager = SpeechToTextManager(
             context = this,
             onPartialTranscript = { partial ->
-                transcriptText.text = partial
+                if (activeTab == WorkspaceTab.CHAT) {
+                    chatInputEdit.setText(partial)
+                    chatInputEdit.setSelection(partial.length)
+                } else {
+                    transcriptText.visibility = View.VISIBLE
+                    transcriptText.text = partial
+                }
             },
             onFinalTranscript = { finalTranscript, detectedLangCode ->
-                handleTranscript(finalTranscript, detectedLangCode)
+                if (activeTab == WorkspaceTab.CHAT) {
+                    recordingState = RecordingState.READY
+                    renderState()
+                    sendChatMessage(overrideMessage = finalTranscript, fromVoice = true, sttLanguageCode = detectedLangCode)
+                } else {
+                    handleTranscript(finalTranscript, detectedLangCode)
+                }
             },
             onRecognitionError = { message ->
-                intentSummaryText.text = "Waiting for a valid command"
-                responseText.text = message
-                voiceResponder.speak(message, isOnline = isOnline)
+                if (activeTab == WorkspaceTab.CHAT) {
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                } else {
+                    intentSummaryText.visibility = View.GONE
+                    responseText.text = message
+                }
+                voiceResponder.speak(
+                    message,
+                    isOnline = isOnline,
+                    sttLanguageCode = preferredSpeechLanguage()
+                )
                 recordingState = RecordingState.READY
                 renderState()
             }
         )
 
+        loadChatHistory()
         setContentView(createContentView())
 
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -139,9 +279,18 @@ class MainActivity : Activity() {
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
         connectivityManager.registerNetworkCallback(request, connectivityCallback)
         renderState()
+        switchTab(WorkspaceTab.ACTIONS)
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra("debug_transcript")?.takeIf { it.isNotBlank() }?.let { debugTranscript ->
+                window.decorView.post {
+                    handleTranscript(debugTranscript, preferredSpeechLanguage())
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
+        micPulseAnimator?.cancel()
         recordingTimeoutHandler.removeCallbacks(recordingLimitRunnable)
         connectivityManager.unregisterNetworkCallback(connectivityCallback)
         speechToTextManager.destroy()
@@ -153,186 +302,498 @@ class MainActivity : Activity() {
     }
 
     private fun createContentView(): View {
-        val scroll = ScrollView(this).apply {
-            setBackgroundResource(R.drawable.loka_screen_background)
-            isFillViewport = true
-            clipToPadding = false
-        }
-        val content = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(28))
+            setBackgroundResource(R.drawable.loka_screen_background)
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+            }
         }
-        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        scroll.setOnApplyWindowInsetsListener { _, insets ->
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
             val (topInset, bottomInset) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 bars.top to bars.bottom
             } else {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetTop to insets.systemWindowInsetBottom
             }
-            content.setPadding(dp(24), dp(20) + topInset, dp(24), dp(28) + bottomInset)
+            root.setPadding(dp(20), dp(14) + topInset, dp(20), dp(16) + bottomInset)
             insets
         }
 
-        content.addView(TextView(this).apply {
-            text = "✦  L O K A"
-            textSize = 18f
-            setTextColor(getColor(R.color.loka_teal_dark))
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            contentDescription = "LOKA Lite"
-            setPadding(0, dp(8), 0, dp(32))
-        }, matchWidthWrap())
-
-        content.addView(TextView(this).apply {
-            text = "Namaskara!"
-            textSize = 30f
-            setTextColor(getColor(R.color.loka_navy))
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        }, matchWidthWrap())
-
-        content.addView(TextView(this).apply {
-            text = "How can I help you today?"
-            textSize = 18f
-            setTextColor(getColor(R.color.loka_muted))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(20))
-        }, matchWidthWrap())
-
-        statusText = TextView(this).apply {
-            textSize = 14f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setTextColor(getColor(R.color.loka_navy))
-            background = roundedSurface(getColor(R.color.loka_surface_alt), dp(24))
+        // Airy top bar: clean wordmark + glass language pill
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(14))
         }
-        content.addView(statusText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        val brandTitle = TextView(this).apply {
+            text = "LOKA"
+            textSize = 22f
+            letterSpacing = 0.08f
+            setTextColor(getColor(R.color.loka_navy))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        topBar.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        languagePreferenceButton = TextView(this).apply {
+            textSize = 14f
+            setTextColor(getColor(R.color.loka_navy))
             gravity = Gravity.CENTER
+            minHeight = dp(48)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = getDrawable(R.drawable.loka_pill_button)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showLanguagePicker() }
+        }
+        topBar.addView(languagePreferenceButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        updateLanguagePreferenceLabel()
+        root.addView(topBar, matchWidthWrap())
+
+        // Sleek glass segmented control: Actions (stateless) vs Chat (memory)
+        val segmentBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = getDrawable(R.drawable.glass_segment_container)
+        }
+        actionsTabButton = TextView(this).apply {
+            text = "Actions"
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Voice actions mode. Does not retain conversation memory."
+            setOnClickListener { switchTab(WorkspaceTab.ACTIONS) }
+        }
+        chatTabButton = TextView(this).apply {
+            text = "Chat"
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Chat mode. Retains conversation memory in this thread."
+            setOnClickListener { switchTab(WorkspaceTab.CHAT) }
+        }
+        segmentBar.addView(actionsTabButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        segmentBar.addView(chatTabButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(segmentBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(18)
         })
 
-        pushToTalkButton = Button(this).apply {
-            text = "🎙"
-            textSize = 42f
-            minHeight = 0
-            minWidth = 0
-            isAllCaps = false
-            setTextColor(getColor(android.R.color.white))
-            background = getDrawable(R.drawable.loka_mic_button)
-            elevation = dp(12).toFloat()
-            setPadding(0, 0, 0, 0)
-            contentDescription = "Push to talk. Tap once to start listening and tap again to stop."
-            setOnClickListener { onPushToTalkClicked() }
+        // 1) Actions Pane (stateless, uncramped, glossy orb)
+        actionsPane = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
         }
-        content.addView(pushToTalkButton, LinearLayout.LayoutParams(dp(132), dp(132)).apply {
-            gravity = Gravity.CENTER
-            bottomMargin = dp(8)
+        val actionsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(8), dp(4), dp(16))
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+            }
+        }
+        actionsPane.addView(actionsContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // Status pill with colored dot
+        val statusPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = getDrawable(R.drawable.loka_pill_button)
+        }
+        statusDot = View(this).apply {
+            background = ovalDrawable(getColor(R.color.loka_cyan))
+        }
+        statusPill.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+            marginEnd = dp(8)
         })
-        content.addView(TextView(this).apply {
-            text = "Tap to speak"
-            textSize = 15f
-            setTextColor(getColor(R.color.loka_muted))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(4))
-        }, matchWidthWrap())
-        content.addView(TextView(this).apply {
-            text = "∿  ∿  ∿  ∿  ∿  ∿  ∿"
-            textSize = 24f
-            letterSpacing = 0.12f
-            setTextColor(getColor(R.color.loka_teal_dark))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(18))
+        statusText = TextView(this).apply {
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_navy))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        statusPill.addView(statusText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        actionsContent.addView(statusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+            bottomMargin = dp(28)
         })
 
+        // Glossy Voice Orb + animated pulse halo
+        val orbContainer = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        micHaloView = View(this).apply {
+            background = ovalDrawable(0x2E856BFA)
+            alpha = 0f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        orbContainer.addView(micHaloView, FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER))
+
+        pushToTalkButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(42), dp(42), dp(42), dp(42))
+            background = getDrawable(R.drawable.loka_mic_button)
+            elevation = dp(16).toFloat()
+            contentDescription = "Push to talk. Tap once to start listening and tap again to stop."
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onPushToTalkClicked()
+            }
+        }
+        orbContainer.addView(pushToTalkButton, FrameLayout.LayoutParams(dp(136), dp(136), Gravity.CENTER))
+        actionsContent.addView(orbContainer, LinearLayout.LayoutParams(dp(172), dp(172)).apply {
+            bottomMargin = dp(14)
+        })
+
+        micCaptionText = TextView(this).apply {
+            text = "Tap to speak · No memory saved"
+            textSize = 14f
+            setTextColor(getColor(R.color.loka_muted))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(28))
+        }
+        actionsContent.addView(micCaptionText, matchWidthWrap())
+
+        // Clean frosted glass result card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(20))
+            setPadding(dp(22), dp(20), dp(22), dp(20))
             setBackgroundResource(R.drawable.conversation_card)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+            }
         }
-        card.addView(sectionLabel("YOUR WORDS"), matchWidthWrap())
         transcriptText = TextView(this).apply {
-            text = "Your recognized words will appear here."
-            textSize = 18f
-            setTextColor(getColor(R.color.loka_navy))
-            setPadding(0, dp(8), 0, dp(16))
+            textSize = 15f
+            setTextColor(getColor(R.color.loka_muted))
+            setPadding(0, 0, 0, dp(10))
+            visibility = View.GONE
         }
         card.addView(transcriptText, matchWidthWrap())
 
-        card.addView(sectionLabel("UNDERSTANDING"), matchWidthWrap())
         intentSummaryText = TextView(this).apply {
-            text = "Language mix and intent will appear here."
-            textSize = 16f
-            setTextColor(getColor(R.color.loka_muted))
-            setPadding(0, dp(6), 0, dp(16))
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_teal_dark))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = roundedSurface(0x33856BFA, dp(999))
+            visibility = View.GONE
         }
-        card.addView(intentSummaryText, matchWidthWrap())
+        card.addView(intentSummaryText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
 
-        card.addView(sectionLabel("LOKA SAYS"), matchWidthWrap())
         responseText = TextView(this).apply {
-            text = "Hi, I’m LOKA. Tap the button and tell me what you need."
-            textSize = 20f
+            text = "Tap the button to set reminders, save notes, message, or open apps."
+            textSize = 18f
+            setLineSpacing(dp(4).toFloat(), 1f)
             setTextColor(getColor(R.color.loka_navy))
-            setPadding(0, dp(8), 0, 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         card.addView(responseText, matchWidthWrap())
-        content.addView(card, matchWidthWrap())
+        actionsContent.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(20)
+        })
 
+        // Secondary action pill: Saved notes
         notesButton = Button(this).apply {
-            text = "▤    My saved notes"
-            textSize = 16f
+            text = "Saved notes"
+            textSize = 15f
             isAllCaps = false
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_navy))
             background = getDrawable(R.drawable.loka_pill_button)
-            setPadding(dp(18), 0, dp(18), 0)
+            minHeight = dp(52)
+            setPadding(dp(20), 0, dp(20), 0)
             contentDescription = "View notes saved on this device"
             setOnClickListener { showSavedNotes() }
         }
-        content.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply {
-            topMargin = dp(16)
-        })
+        actionsContent.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
 
+        // News connection log (hidden until a news request is made)
         gatewayLogToggleButton = Button(this).apply {
-            text = "⌁    News connection details"
+            text = "News connection details"
             textSize = 14f
             isAllCaps = false
             setTextColor(getColor(R.color.loka_muted))
             background = getDrawable(R.drawable.loka_pill_button)
+            minHeight = dp(48)
             setPadding(dp(18), 0, dp(18), 0)
-            contentDescription = "Show the exact sanitized query and URL used for the last news request"
+            visibility = View.GONE
+            contentDescription = "Show the sanitized query and URL used for the last news request"
             setOnClickListener {
                 val show = gatewayLogText.visibility != View.VISIBLE
                 gatewayLogText.visibility = if (show) View.VISIBLE else View.GONE
-                gatewayLogToggleButton.text = if (show) "⌁    Hide connection details" else "⌁    News connection details"
+                val copy = uiCopy()
+                gatewayLogToggleButton.text = if (show) copy.hideNewsDetails else copy.newsDetails
             }
         }
-        content.addView(gatewayLogToggleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
-            topMargin = dp(8)
+        actionsContent.addView(gatewayLogToggleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+            topMargin = dp(12)
         })
+
         gatewayLogText = TextView(this).apply {
-            text = "No news request has been sent."
-            textSize = 14f
+            text = ""
+            textSize = 13f
             setTextColor(getColor(R.color.loka_muted))
             setTextIsSelectable(true)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setBackgroundResource(R.drawable.conversation_card)
             visibility = View.GONE
         }
-        content.addView(gatewayLogText, matchWidthWrap())
+        actionsContent.addView(gatewayLogText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
 
-        return scroll
+        root.addView(actionsPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // 2) Chat Pane (opt-in conversation memory column)
+        chatPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val chatHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), dp(12))
+        }
+        chatThreadButton = TextView(this).apply {
+            text = "${activeChat().title}  ▾"
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_navy))
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(40)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = getDrawable(R.drawable.loka_pill_button)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Manage chats: create, switch, rename, or delete"
+            setOnClickListener { showChatThreadsDialog() }
+        }
+        chatHeader.addView(chatThreadButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8)
+        })
+
+        val memoryBadgeView = TextView(this).apply {
+            text = "Memory on · Saved locally"
+            textSize = 12f
+            setTextColor(getColor(R.color.loka_muted))
+        }
+        memoryBadge = memoryBadgeView
+        chatHeader.addView(memoryBadgeView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val clearBtn = TextView(this).apply {
+            text = "Clear"
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_navy))
+            gravity = Gravity.CENTER
+            minHeight = dp(40)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = getDrawable(R.drawable.loka_pill_button)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Clear conversation memory"
+            setOnClickListener { confirmClearChatHistory() }
+        }
+        clearChatButton = clearBtn
+        chatHeader.addView(clearBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        chatPane.addView(chatHeader, matchWidthWrap())
+
+        chatScrollView = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
+        }
+        chatMessagesLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(4), dp(2), dp(12))
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+            }
+        }
+        chatScrollView.addView(chatMessagesLayout, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        chatPane.addView(chatScrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Glass chat composer bar
+        val composerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(8), dp(6))
+            background = getDrawable(R.drawable.loka_pill_button)
+        }
+        chatInputEdit = EditText(this).apply {
+            hint = "Ask a follow-up…"
+            setHintTextColor(0x88B8B9D2.toInt())
+            setTextColor(getColor(R.color.loka_navy))
+            textSize = 16f
+            background = null
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(0, dp(8), dp(8), dp(8))
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    sendChatMessage()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        composerBar.addView(chatInputEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        chatMicButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = getDrawable(R.drawable.loka_pill_button)
+            contentDescription = "Voice input for chat"
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onPushToTalkClicked()
+            }
+        }
+        composerBar.addView(chatMicButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+            marginEnd = dp(8)
+        })
+
+        chatSendButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_send)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = getDrawable(R.drawable.loka_mic_button)
+            contentDescription = "Send chat message"
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                sendChatMessage()
+            }
+        }
+        composerBar.addView(chatSendButton, LinearLayout.LayoutParams(dp(44), dp(44)))
+        chatPane.addView(composerBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+
+        root.addView(chatPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        renderChatMessages()
+
+        return root
     }
 
-    private fun sectionLabel(label: String) = TextView(this).apply {
-        text = label
-        textSize = 14f
-        letterSpacing = 0.08f
-        typeface = android.graphics.Typeface.DEFAULT_BOLD
-        setTextColor(getColor(R.color.loka_teal_dark))
+    private fun switchTab(tab: WorkspaceTab) {
+        activeTab = tab
+        val isActions = tab == WorkspaceTab.ACTIONS
+        actionsPane.visibility = if (isActions) View.VISIBLE else View.GONE
+        chatPane.visibility = if (isActions) View.GONE else View.VISIBLE
+
+        actionsTabButton.background = if (isActions) getDrawable(R.drawable.glass_segment_active) else null
+        actionsTabButton.setTextColor(getColor(if (isActions) R.color.loka_navy else R.color.loka_muted))
+
+        chatTabButton.background = if (!isActions) getDrawable(R.drawable.glass_segment_active) else null
+        chatTabButton.setTextColor(getColor(if (!isActions) R.color.loka_navy else R.color.loka_muted))
+
+        if (!isActions) {
+            chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+        }
     }
+
+    private fun uiCopy(): UiCopy = UiStrings.forLanguage(selectedAssistantLanguage)
+
+    private fun updateLanguagePreferenceLabel() {
+        if (!::languagePreferenceButton.isInitialized) return
+        val language = selectedAssistantLanguage
+        languagePreferenceButton.text = "${language.displayName}  ▾"
+        languagePreferenceButton.contentDescription = "Assistant language: ${language.displayName}. Tap to change."
+        applyLocalizedUi()
+    }
+
+    private fun applyLocalizedUi() {
+        val copy = uiCopy()
+        if (::actionsTabButton.isInitialized) actionsTabButton.text = copy.actionsTab
+        if (::chatTabButton.isInitialized) chatTabButton.text = copy.chatTab
+        if (::notesButton.isInitialized) notesButton.text = copy.savedNotes
+        if (::memoryBadge.isInitialized) memoryBadge.text = copy.memoryOn
+        if (::clearChatButton.isInitialized) clearChatButton.text = copy.clear
+        if (::chatInputEdit.isInitialized) chatInputEdit.hint = copy.chatHint
+        if (::gatewayLogToggleButton.isInitialized && ::gatewayLogText.isInitialized) {
+            val showing = gatewayLogText.visibility == View.VISIBLE
+            gatewayLogToggleButton.text = if (showing) copy.hideNewsDetails else copy.newsDetails
+        }
+        if (::responseText.isInitialized && ::transcriptText.isInitialized && transcriptText.visibility != View.VISIBLE) {
+            responseText.text = copy.initialPrompt
+        }
+        if (::statusText.isInitialized) renderState()
+    }
+
+    private fun showLanguagePicker() {
+        var pickerDialog: AlertDialog? = null
+        val languageList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val languageScroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(languageList)
+        }
+        AssistantLanguage.values().forEach { language ->
+            val isSelected = language == selectedAssistantLanguage
+            val row = TextView(this).apply {
+                text = if (isSelected) "✓    ${language.displayName}" else language.displayName
+                textSize = 17f
+                typeface = if (isSelected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                setTextColor(getColor(if (isSelected) R.color.loka_teal_dark else R.color.loka_navy))
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(52)
+                setPadding(dp(16), 0, dp(16), 0)
+                background = roundedSurface(
+                    getColor(if (isSelected) R.color.loka_surface_alt else R.color.loka_surface),
+                    dp(16)
+                )
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Select ${language.displayName}${if (isSelected) ", selected" else ""}"
+                setOnClickListener {
+                    languagePreferences.edit().putString(LANGUAGE_PREFERENCE_KEY, language.name).apply()
+                    updateLanguagePreferenceLabel()
+                    pickerDialog?.dismiss()
+                }
+            }
+            languageList.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) })
+        }
+        val availableHeight = (resources.displayMetrics.heightPixels - dp(240)).coerceAtLeast(dp(280))
+        languageScroll.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            minOf(dp(480), availableHeight)
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(uiCopy().languageDialogTitle)
+            .setView(languageScroll)
+            .setNegativeButton("Cancel", null)
+            .create()
+        pickerDialog = dialog
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun preferredSpeechLanguage(): String = selectedAssistantLanguage.code
 
     private fun onPushToTalkClicked() {
         when (recordingState) {
@@ -344,7 +805,10 @@ class MainActivity : Activity() {
                 }
             }
             RecordingState.LISTENING -> stopListening()
-            RecordingState.PROCESSING -> Unit
+            RecordingState.PROCESSING -> if (uiAutomationActive) {
+                uiAutomationCancelRequested = true
+                responseText.text = "Stopping the current in-app task…"
+            }
         }
     }
 
@@ -372,9 +836,14 @@ class MainActivity : Activity() {
     private fun startListening() {
         voiceResponder.stop()
         recordingState = RecordingState.LISTENING
+        transcriptText.visibility = View.VISIBLE
         transcriptText.text = "Listening…"
+        intentSummaryText.visibility = View.GONE
         renderState()
-        speechToTextManager.startListening(isOnline = isOnline)
+        speechToTextManager.startListening(
+            isOnline = isOnline,
+            preferredLanguageCode = selectedAssistantLanguage.code
+        )
         if (recordingState == RecordingState.LISTENING) {
             // Sarvam's synchronous speech-to-text endpoint accepts clips up to 30 seconds.
             recordingTimeoutHandler.postDelayed(recordingLimitRunnable, 28_000L)
@@ -389,10 +858,44 @@ class MainActivity : Activity() {
     }
 
     private fun handleTranscript(transcript: String, sttLanguageCode: String? = null) {
-        if (awaitingDeleteConfirmation && pendingActionSequence != null) {
-            handleDeleteConfirmationReply(transcript)
+        if (pendingUiConfirmation != null) {
+            handleUiConfirmationReply(transcript, sttLanguageCode)
             return
         }
+        if (awaitingDeleteConfirmation && pendingActionSequence != null) {
+            handleDeleteConfirmationReply(transcript, sttLanguageCode)
+            return
+        }
+        val activeClarification = clarificationSession.pending
+        val effectiveTranscript: String
+        val effectiveLangCode: String?
+        if (activeClarification != null) {
+            if (clarificationSession.isCancellation(transcript)) {
+                clarificationSession.clear()
+                val replyMix = resolveReplyMix(transcript, sttLanguageCode, activeClarification.languageMix)
+                val replyLangCode = sttLanguageCode ?: activeClarification.sttLanguageCode
+                val cancelledMsg = ResponseFormatter.clarificationCancelled(replyMix)
+                transcriptText.text = transcript
+                intentSummaryText.text = "${replyMix.displayName} · Cancelled"
+                responseText.text = cancelledMsg
+                voiceResponder.speak(
+                    cancelledMsg,
+                    replyMix,
+                    isOnline = isOnline,
+                    sttLanguageCode = replyLangCode ?: preferredSpeechLanguage()
+                )
+                recordingState = RecordingState.READY
+                renderState()
+                return
+            }
+            effectiveTranscript = clarificationSession.mergeFollowUp(transcript)
+            effectiveLangCode = sttLanguageCode ?: activeClarification.sttLanguageCode
+            clarificationSession.clear()
+        } else {
+            effectiveTranscript = transcript
+            effectiveLangCode = sanitizeSttLanguageCode(transcript, sttLanguageCode)
+        }
+
         transcriptText.text = transcript
         intentSummaryText.text = "Understanding your voice command…"
         responseText.text = ""
@@ -400,22 +903,34 @@ class MainActivity : Activity() {
         renderState()
         val onlineAtRequest = isOnline
         nluExecutor.execute {
-            val result = nluRouter.process(transcript, sttLanguageCode, isOnline = onlineAtRequest)
+            deviceCapabilityManager.refreshProfile()
+            val result = nluRouter.process(effectiveTranscript, effectiveLangCode, isOnline = onlineAtRequest)
+            android.util.Log.d("LokaAccessibility", "NLU online=$onlineAtRequest intents=${result.intents}")
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 recordingState = RecordingState.READY
-                applyParsedUtterance(result, sttLanguageCode)
+                applyParsedUtterance(result, effectiveLangCode, displayTranscript = transcript)
                 renderState()
             }
         }
     }
 
-    private fun applyParsedUtterance(result: ParsedUtterance, sttLanguageCode: String?) {
-        transcriptText.text = result.originalText
-        val langTag = if (sttLanguageCode != null) "${result.languageMix.displayName} ($sttLanguageCode)" else result.languageMix.displayName
-        intentSummaryText.text = "$langTag · ${result.intents.joinToString(" + ") { describeIntent(it) }}"
+    private fun applyParsedUtterance(
+        result: ParsedUtterance,
+        sttLanguageCode: String?,
+        displayTranscript: String = result.originalText
+    ) {
+        transcriptText.visibility = View.VISIBLE
+        transcriptText.text = "“$displayTranscript”"
+        intentSummaryText.visibility = View.VISIBLE
+        intentSummaryText.text = result.intents.joinToString("  ·  ") { describeIntent(it) }
         responseText.text = result.formattedResponse
-        pendingActionSequence = ActionSequence(result, result.intents, result.assistantReply)
+        if (result.intents.size == 1 && result.intents.first() is LokaIntent.Clarify) {
+            clarificationSession.start(result.originalText, result.languageMix, sttLanguageCode)
+        } else {
+            clarificationSession.clear()
+        }
+        pendingActionSequence = ActionSequence(result, result.intents, result.assistantReply, sttLanguageCode)
         runNextAction()
     }
 
@@ -431,6 +946,10 @@ class MainActivity : Activity() {
                     continue
                 }
                 fetchNews(sequence, action)
+                return
+            }
+            if (action is LokaIntent.UiAutomate) {
+                executeUiAutomate(sequence, action)
                 return
             }
             when (action) {
@@ -460,7 +979,12 @@ class MainActivity : Activity() {
                     val prompt = ResponseFormatter.confirmDeletePrompt(action, sequence.utterance.languageMix)
                     val combined = (sequence.responses + prompt).joinToString(" ")
                     responseText.text = combined
-                    voiceResponder.speak(prompt, sequence.utterance.languageMix, isOnline = isOnline)
+                    voiceResponder.speak(
+                        prompt,
+                        sequence.utterance.languageMix,
+                        isOnline = isOnline,
+                        sttLanguageCode = sequence.sttLanguageCode ?: preferredSpeechLanguage()
+                    )
                     return
                 }
                 else -> Unit
@@ -473,15 +997,437 @@ class MainActivity : Activity() {
         }
 
         val spokenResponse = if (sequence.allActionsSucceeded &&
-            sequence.actions.none { it is LokaIntent.GetNews } && sequence.preferredReply != null
+            sequence.actions.none { it is LokaIntent.GetNews || it is LokaIntent.UiAutomate } && sequence.preferredReply != null
         ) {
             sequence.preferredReply
         } else {
             sequence.responses.joinToString(" ")
         }
         responseText.text = spokenResponse
-        voiceResponder.speak(spokenResponse, sequence.utterance.languageMix, isOnline = isOnline)
+        voiceResponder.speak(
+            spokenResponse,
+            sequence.utterance.languageMix,
+            isOnline = isOnline,
+            sttLanguageCode = sequence.sttLanguageCode ?: preferredSpeechLanguage()
+        )
         pendingActionSequence = null
+    }
+
+    private fun executeUiAutomate(sequence: ActionSequence, action: LokaIntent.UiAutomate) {
+        val service = LokaAccessibilityService.instance
+        if (service == null) {
+            val msg = ResponseFormatter.uiAutomationEnableService(sequence.utterance.languageMix)
+            finishUiAutomation(sequence, msg, false)
+            val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Enable Accessibility Agent")
+                .setMessage("LOKA needs your permission to inspect and operate accessible controls in other apps. You can turn it off in Android Accessibility Settings at any time.")
+                .setPositiveButton("Open Settings") { _, _ ->
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNegativeButton("Later", null)
+                .create()
+            dialog.setOnShowListener { styleLokaDialog(dialog) }
+            dialog.show()
+            return
+        }
+
+        if (UiAutomationPolicy.containsCredentialValue(action.instruction)) {
+            finishUiAutomation(sequence, ResponseFormatter.uiAutomationCredentialBlocked(sequence.utterance.languageMix), false)
+            return
+        }
+
+        val useCurrentApp = action.appQuery.isBlank() || action.appQuery.equals("this app", true) ||
+            action.appQuery.contains("current app", true)
+        if (!useCurrentApp && (UiAutomationPolicy.isSensitiveTargetName(action.appQuery) ||
+                UiAutomationPolicy.isSensitivePackage(action.appQuery))) {
+            finishUiAutomation(sequence, ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
+            return
+        }
+        val requestedPackage = if (useCurrentApp) service.foregroundPackageName() else null
+        if (requestedPackage != null && UiAutomationPolicy.isSensitivePackage(requestedPackage)) {
+            finishUiAutomation(sequence, ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
+            return
+        }
+        if (useCurrentApp && (requestedPackage.isNullOrBlank() || requestedPackage == packageName)) {
+            val msg = ResponseFormatter.uiAutomationTargetClarification(sequence.utterance.languageMix)
+            finishUiAutomation(sequence, msg, false)
+            return
+        }
+        if (useCurrentApp) {
+            val launcher = packageManager.getLaunchIntentForPackage(requestedPackage!!)
+            if (launcher == null) {
+                val msg = ResponseFormatter.uiAutomationTargetUnavailable(sequence.utterance.languageMix)
+                finishUiAutomation(sequence, msg, false)
+                return
+            }
+            launcher.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { startActivity(launcher) }.isFailure) {
+                val msg = ResponseFormatter.uiAutomationTargetUnavailable(sequence.utterance.languageMix)
+                finishUiAutomation(sequence, msg, false)
+                return
+            }
+        } else {
+            val launched = localActionExecutor.launchApp(this, action.appQuery)
+            if (launched == null) {
+                sequence.responses += ResponseFormatter.appNotFound(action.appQuery, sequence.utterance.languageMix)
+                sequence.allActionsSucceeded = false
+                sequence.nextActionIndex++
+                runNextAction()
+                return
+            }
+        }
+
+        uiAutomationCancelRequested = false
+        uiAutomationActive = true
+        recordingState = RecordingState.PROCESSING
+        intentSummaryText.text = "In-app task · ${action.instruction}"
+        responseText.text = ResponseFormatter.uiAutomationStarting(action.appQuery.takeUnless { useCurrentApp }, sequence.utterance.languageMix)
+        voiceResponder.speak(responseText.text.toString(), sequence.utterance.languageMix, isOnline,
+            sequence.sttLanguageCode ?: preferredSpeechLanguage())
+        renderState()
+        nluExecutor.execute {
+            val outcome = runCatching { runUiAutomationLoop(sequence, action, service, requestedPackage) }
+                .getOrElse { error ->
+                    android.util.Log.e("LokaAccessibility", "UI automation failed", error)
+                    UiAutomationOutcome(ResponseFormatter.uiAutomationFailed(sequence.utterance.languageMix), false)
+                }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                uiAutomationActive = false
+                if (outcome.confirmation != null) {
+                    pendingUiConfirmation = outcome.confirmation
+                    responseText.text = ResponseFormatter.uiAutomationConfirmation(sequence.utterance.languageMix)
+                    recordingState = RecordingState.READY
+                    startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    ))
+                    voiceResponder.speak(responseText.text.toString(), sequence.utterance.languageMix, isOnline,
+                        sequence.sttLanguageCode ?: preferredSpeechLanguage())
+                    intentSummaryText.text = "Confirmation required"
+                    renderState()
+                } else {
+                    finishUiAutomation(sequence, outcome.response, outcome.succeeded)
+                }
+            }
+        }
+    }
+
+    private fun runUiAutomationLoop(
+        sequence: ActionSequence,
+        action: LokaIntent.UiAutomate,
+        service: LokaAccessibilityService,
+        expectedPackage: String?,
+        approvedStep: PendingUiConfirmation? = null
+    ): UiAutomationOutcome {
+        val run = UiAutomationRunState()
+        val history = mutableListOf<String>()
+        val deadline = System.currentTimeMillis() + UI_AUTOMATION_TIMEOUT_MS
+        var snapshot = if (expectedPackage == null) service.awaitForegroundPackage() else {
+            service.awaitScreenUpdate(null)
+        }
+        if (expectedPackage != null) {
+            val launchDeadline = System.currentTimeMillis() + UI_AUTOMATION_APP_WAIT_MS
+            while (snapshot?.packageName != expectedPackage && System.currentTimeMillis() < launchDeadline && !uiAutomationCancelRequested) {
+                snapshot = service.awaitScreenUpdate(snapshot?.fingerprint, 700L)
+            }
+        }
+        snapshot ?: return UiAutomationOutcome(ResponseFormatter.uiAutomationUnreadable(sequence.utterance.languageMix), false)
+        android.util.Log.d("LokaAccessibility", "Loop start initialPkg=${snapshot.packageName} nodes=${snapshot.nodes.size}")
+        var targetPackage = expectedPackage ?: snapshot.packageName
+        if (snapshot.packageName == packageName) {
+            return UiAutomationOutcome(ResponseFormatter.uiAutomationTargetUnavailable(sequence.utterance.languageMix), false)
+        }
+        targetPackage = snapshot.packageName
+        if (UiAutomationPolicy.isSensitivePackage(targetPackage) || UiAutomationPolicy.isSensitiveScreen(snapshot)) {
+            return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
+        }
+        val startingFingerprint = snapshot.fingerprint
+        var approvedSignature: String? = if (approvedStep != null && approvedStep.snapshot.fingerprint == snapshot.fingerprint) {
+            uiPlanSignature(approvedStep.snapshot, approvedStep.plan)
+        } else null
+
+        while (run.canContinue() && System.currentTimeMillis() < deadline) {
+            if (uiAutomationCancelRequested) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationCancelled(sequence.utterance.languageMix), false)
+            }
+            val current = service.captureScreenNodes()
+                ?: return UiAutomationOutcome(ResponseFormatter.uiAutomationUnreadable(sequence.utterance.languageMix), false)
+            if (current.packageName == packageName && run.steps > 0) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationAppChanged(sequence.utterance.languageMix), false)
+            }
+            if (UiAutomationPolicy.isSensitivePackage(current.packageName) || UiAutomationPolicy.isSensitiveScreen(current)) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
+            }
+            targetPackage = current.packageName
+            var activeSnapshot: ScreenSnapshot = current
+            android.util.Log.d(
+                "LokaAccessibility",
+                "Step ${run.steps + 1} screen pkg=${activeSnapshot.packageName} nodes=${activeSnapshot.nodes.size}"
+            )
+
+            val triedOnScreen = run.triedNodesFor(activeSnapshot.fingerprint)
+            val rawPlan = if (approvedStep != null && run.steps == 0 && approvedStep.snapshot.fingerprint == activeSnapshot.fingerprint) {
+                approvedStep.plan
+            } else if (isOnline && sarvamClient != null) {
+                try {
+                    sarvamClient!!.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
+                } catch (err: Exception) {
+                    android.util.Log.w("LokaAccessibility", "Planner step failed (${err.message}); retrying once on fresh snapshot")
+                    val fresh = service.captureScreenNodes()
+                    if (fresh != null) {
+                        activeSnapshot = fresh
+                        try {
+                            sarvamClient!!.chooseNextUiStep(action.instruction, fresh, history, run.triedNodesFor(fresh.fingerprint))
+                        } catch (_: Exception) {
+                            chooseLocalUiStep(action.instruction, fresh, run.triedNodesFor(fresh.fingerprint), run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
+                        }
+                    } else {
+                        chooseLocalUiStep(action.instruction, activeSnapshot, triedOnScreen, run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
+                    }
+                }
+            } else {
+                chooseLocalUiStep(action.instruction, activeSnapshot, triedOnScreen, run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
+            }
+            snapshot = activeSnapshot
+            var plan = if (rawPlan.status == UiPlanStatus.STUCK && run.navigationDepth > 0) {
+                UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.BACK, null, null, false, "Backtracking from dead-end submenu.", "")
+            } else {
+                rawPlan
+            }
+            android.util.Log.d(
+                "LokaAccessibility",
+                "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} input=${plan.inputText} reason=${plan.reason}"
+            )
+            if (uiAutomationCancelRequested) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationCancelled(sequence.utterance.languageMix), false)
+            }
+            when (plan.status) {
+                UiPlanStatus.DONE -> {
+                    if (UiAutomationPolicy.goalVerified(action.instruction, snapshot, plan.evidenceNodeId, startingFingerprint)) {
+                        return UiAutomationOutcome(ResponseFormatter.uiAutomationVerified(action.instruction, sequence.utterance.languageMix), true)
+                    }
+                    history += "Planner reported DONE without matching observable evidence; continue checking."
+                    run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, UiActionType.NONE, plan.evidenceNodeId, "unverified_done"))
+                    continue
+                }
+                UiPlanStatus.STUCK -> return UiAutomationOutcome(ResponseFormatter.uiAutomationStuck(sequence.utterance.languageMix), false)
+                UiPlanStatus.ASK_CONFIRMATION, UiPlanStatus.CONTINUE -> Unit
+            }
+
+            var node = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
+            val signature = uiPlanSignature(snapshot, plan)
+            if (run.shouldStopRepeating(snapshot.fingerprint, plan.actionType, plan.nodeId)) {
+                android.util.Log.w("LokaAccessibility", "Step ${run.steps + 1} repeat detected for node=${plan.nodeId}")
+                val alreadyWarned = run.records.count {
+                    it.screenFingerprint == snapshot.fingerprint &&
+                        it.action == plan.actionType &&
+                        it.nodeId == plan.nodeId &&
+                        it.outcome == "skipped_repeat"
+                } > 0
+                if (!alreadyWarned) {
+                    run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, plan.actionType, plan.nodeId, "skipped_repeat"))
+                    val hintMsg = if (plan.actionType == UiActionType.CLICK && node?.editable == true) {
+                        "Node ${plan.nodeId} is an already-open editable input! Use action=TYPE with input_text instead of CLICK."
+                    } else {
+                        "Node ${plan.nodeId} (${node?.text ?: ""}) was ALREADY executed and did not change the screen. Pick a DIFFERENT control or use TYPE."
+                    }
+                    history += "Step ${run.steps}: $hintMsg"
+                    continue
+                }
+                val fallbackPlan = chooseLocalUiStep(action.instruction, snapshot, triedOnScreen, navigationDepth = 0)
+                if (fallbackPlan.status == UiPlanStatus.CONTINUE && fallbackPlan.nodeId != plan.nodeId) {
+                    android.util.Log.d("LokaAccessibility", "Step ${run.steps + 1} advancing via local fallback node=${fallbackPlan.nodeId}")
+                    plan = fallbackPlan
+                    node = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
+                } else {
+                    return UiAutomationOutcome(ResponseFormatter.uiAutomationStuck(sequence.utterance.languageMix), false)
+                }
+            }
+            if (signature != approvedSignature && UiAutomationPolicy.requiresConfirmation(action.instruction, plan, node)) {
+                return UiAutomationOutcome(
+                    response = "",
+                    succeeded = false,
+                    confirmation = PendingUiConfirmation(sequence, action, targetPackage, snapshot, plan)
+                )
+            }
+            val validationError = UiAutomationPolicy.validateAction(plan, snapshot, action.instruction)
+            if (validationError != null) {
+                android.util.Log.w("LokaAccessibility", "Step ${run.steps + 1} validationError=$validationError")
+                history += "Rejected ${plan.actionType}: $validationError"
+                run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, plan.actionType, plan.nodeId, "rejected"))
+                if (plan.status == UiPlanStatus.ASK_CONFIRMATION) {
+                    return UiAutomationOutcome(ResponseFormatter.uiAutomationStuck(sequence.utterance.languageMix), false)
+                }
+                continue
+            }
+            if (signature == approvedSignature) approvedSignature = null
+            val target = node
+            runOnUiThread { responseText.text = "Looking for the relevant control…" }
+            val succeeded = service.executeAction(
+                actionType = plan.actionType,
+                nodeId = plan.nodeId,
+                inputText = plan.inputText,
+                expectedFingerprint = snapshot.fingerprint,
+                expectedResourceId = target?.resourceId,
+                expectedText = target?.text?.takeIf(String::isNotBlank),
+                submit = plan.submit
+            )
+            val isUrlSubmit = plan.actionType == UiActionType.TYPE &&
+                plan.submit &&
+                plan.inputText?.contains('.') == true &&
+                !plan.inputText.contains(' ')
+            if (succeeded && isUrlSubmit) {
+                Thread.sleep(1_400L)
+            }
+            val waitTimeout = if (isUrlSubmit) 4_500L else if (plan.actionType == UiActionType.TYPE && plan.submit) 3_500L else 2_500L
+            val nextSnapshot = if (succeeded) service.awaitScreenUpdate(snapshot.fingerprint, waitTimeout) else service.captureScreenNodes()
+            if (nextSnapshot != null && UiAutomationPolicy.isSensitivePackage(nextSnapshot.packageName)) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
+            }
+            if (nextSnapshot != null && nextSnapshot.packageName != packageName) {
+                targetPackage = nextSnapshot.packageName
+            }
+            val changed = succeeded && nextSnapshot != null && nextSnapshot.fingerprint != snapshot.fingerprint
+            val outcome = when {
+                !succeeded -> "failed"
+                changed -> "changed"
+                else -> "unchanged"
+            }
+            android.util.Log.d("LokaAccessibility", "Step ${run.steps + 1} executed=$succeeded outcome=$outcome nextPkg=${nextSnapshot?.packageName}")
+            run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, plan.actionType, plan.nodeId, outcome,
+                nextSnapshot?.fingerprint))
+            val targetLabel = target?.text?.takeIf(String::isNotBlank) ?: target?.hint?.takeIf(String::isNotBlank) ?: target?.resourceId ?: "node"
+            val typedPart = plan.inputText?.let { " '$it'" }.orEmpty()
+            val reasonPart = plan.reason.takeIf(String::isNotBlank)?.let { " [$it]" }.orEmpty()
+            history += "Step ${run.steps}: ${plan.actionType}$typedPart on '$targetLabel' (#${plan.nodeId ?: -1})$reasonPart -> $outcome."
+            if (nextSnapshot != null) snapshot = nextSnapshot
+        }
+        return if (uiAutomationCancelRequested) {
+            UiAutomationOutcome(ResponseFormatter.uiAutomationCancelled(sequence.utterance.languageMix), false)
+        } else if (System.currentTimeMillis() >= deadline) {
+            UiAutomationOutcome(ResponseFormatter.uiAutomationTimeout(sequence.utterance.languageMix), false)
+        } else {
+            UiAutomationOutcome(ResponseFormatter.uiAutomationLimit(sequence.utterance.languageMix), false)
+        }
+    }
+
+    private fun uiPlanSignature(snapshot: ScreenSnapshot, plan: UiStepPlan): String =
+        "${snapshot.fingerprint}|${plan.actionType}|${plan.nodeId}"
+
+    private fun chooseLocalUiStep(
+        goal: String,
+        snapshot: ScreenSnapshot,
+        triedNodeIds: Set<Int> = emptySet(),
+        navigationDepth: Int = 0,
+        hasTypedSearch: Boolean = true
+    ): UiStepPlan {
+        val requiresSearchType = Regex("""(?i)\bsearch\b""").containsMatchIn(goal)
+        val evidence = if (!requiresSearchType || hasTypedSearch) {
+            snapshot.nodes.firstOrNull { UiAutomationPolicy.goalVerified(goal, snapshot, it.id) }
+        } else null
+        if (evidence != null) return UiStepPlan(UiPlanStatus.DONE, UiActionType.NONE, null, null, false,
+            "The current screen exposes matching goal evidence.", "", evidence.id)
+        val terms = UiAutomationPolicy.meaningfulTokens(goal)
+        val untriedEnabled = snapshot.nodes.filter { it.enabled && it.id !in triedNodeIds }
+        val candidates = untriedEnabled.mapNotNull { node ->
+            val label = listOfNotNull(node.text, node.resourceId, node.hint).joinToString(" ").lowercase(Locale.ROOT)
+            val score = terms.count { it in label }
+            if (score == 0) null else node to score
+        }.sortedByDescending { it.second }
+        val match = candidates.firstOrNull()?.first
+        if (match != null) {
+            val step = when {
+                match.clickable -> UiActionType.CLICK
+                match.scrollable -> UiActionType.SCROLL_DOWN
+                else -> null
+            }
+            if (step != null) return UiStepPlan(UiPlanStatus.CONTINUE, step, match.id, null, false,
+                "A visible control matches part of the goal.", "")
+        }
+        val searchOrNav = untriedEnabled.firstOrNull { node ->
+            node.clickable && listOfNotNull(node.text, node.resourceId, node.hint).joinToString(" ")
+                .contains(Regex("(?i)\\b(search|settings|menu|preferences|more|advanced|general|system)\\b"))
+        }
+        if (searchOrNav != null) {
+            return UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.CLICK, searchOrNav.id, null, false,
+                "Exploring search or navigation menu.", "")
+        }
+        val scrollable = untriedEnabled.firstOrNull { it.scrollable }
+        if (scrollable != null) return UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.SCROLL_DOWN, scrollable.id,
+            null, false, "Searching another visible section.", "")
+        if (navigationDepth > 0) {
+            return UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.BACK, null, null, false,
+                "Backtracking from current submenu.", "")
+        }
+        return UiStepPlan(UiPlanStatus.STUCK, UiActionType.NONE, null, null, false,
+            "No relevant accessible control is visible.", "")
+    }
+
+    private fun finishUiAutomation(sequence: ActionSequence, message: String, succeeded: Boolean) {
+        uiAutomationActive = false
+        uiAutomationCancelRequested = false
+        recordingState = RecordingState.READY
+        sequence.responses += message
+        sequence.allActionsSucceeded = sequence.allActionsSucceeded && succeeded
+        sequence.nextActionIndex++
+        responseText.text = (sequence.responses).joinToString(" ")
+        renderState()
+        runNextAction()
+    }
+
+    private fun handleUiConfirmationReply(transcript: String, sttLanguageCode: String?) {
+        val pending = pendingUiConfirmation ?: return
+        when (UiAutomationPolicy.parseExplicitConfirmation(transcript)) {
+            null -> {
+                val prompt = ResponseFormatter.uiAutomationConfirmationClarification(pending.sequence.utterance.languageMix)
+                responseText.text = prompt
+                recordingState = RecordingState.READY
+                renderState()
+                voiceResponder.speak(prompt, pending.sequence.utterance.languageMix, isOnline,
+                    sttLanguageCode ?: pending.sequence.sttLanguageCode ?: preferredSpeechLanguage())
+            }
+            false -> {
+                pendingUiConfirmation = null
+                finishUiAutomation(
+                    pending.sequence,
+                    ResponseFormatter.uiAutomationCancelled(pending.sequence.utterance.languageMix),
+                    false
+                )
+            }
+            true -> {
+                pendingUiConfirmation = null
+                uiAutomationCancelRequested = false
+                uiAutomationActive = true
+                recordingState = RecordingState.PROCESSING
+                renderState()
+                packageManager.getLaunchIntentForPackage(pending.targetPackage)?.let { intent ->
+                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { startActivity(intent) }
+                }
+                nluExecutor.execute {
+                    val resumedService = LokaAccessibilityService.instance
+                    val resumed = if (resumedService == null) {
+                        UiAutomationOutcome(ResponseFormatter.uiAutomationUnreadable(pending.sequence.utterance.languageMix), false)
+                    } else runUiAutomationLoop(
+                        pending.sequence, pending.action, resumedService, pending.targetPackage, pending
+                    )
+                    runOnUiThread {
+                        if (resumed.confirmation != null) {
+                            uiAutomationActive = false
+                            pendingUiConfirmation = resumed.confirmation
+                            recordingState = RecordingState.READY
+                            responseText.text = ResponseFormatter.uiAutomationConfirmation(pending.sequence.utterance.languageMix)
+                            startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(
+                                android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            ))
+                            voiceResponder.speak(responseText.text.toString(), pending.sequence.utterance.languageMix, isOnline,
+                                pending.sequence.sttLanguageCode ?: preferredSpeechLanguage())
+                            renderState()
+                        } else finishUiAutomation(pending.sequence, resumed.response, resumed.succeeded)
+                    }
+                }
+            }
+        }
     }
 
     private fun fetchNews(sequence: ActionSequence, action: LokaIntent.GetNews) {
@@ -495,6 +1441,7 @@ class MainActivity : Activity() {
                 recordingState = RecordingState.READY
                 when (result) {
                     is NewsFetchResult.Success -> {
+                        gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = "Query sent: ${result.query}\nURL sent: ${result.requestUrl}"
                         sequence.responses += ResponseFormatter.newsSummary(
                             result.query,
@@ -503,6 +1450,7 @@ class MainActivity : Activity() {
                         )
                     }
                     is NewsFetchResult.Failure -> {
+                        gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = if (result.requestUrl.isBlank()) {
                             "No request sent. The news query was empty after sanitization."
                         } else {
@@ -520,51 +1468,47 @@ class MainActivity : Activity() {
     }
 
     private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): ActionResult = try {
+        val rawTranscript = pendingActionSequence?.utterance?.originalText
+        val formatted = actionResponseFormatter.format(action, languageMix)
         when (action) {
-            is LokaIntent.CreateReminder -> {
-                localActionExecutor.createReminder(action.title, action.triggerAtMillis)
-                ActionResult(actionResponseFormatter.format(action, languageMix), true)
-            }
-            is LokaIntent.SaveNote -> {
-                localActionExecutor.saveNote(action.content)
-                ActionResult(ResponseFormatter.noteSaved(action.content, languageMix), true)
-            }
-            is LokaIntent.OpenApp -> {
-                val launchedApp = localActionExecutor.launchApp(this, action.appQuery)
-                if (launchedApp == null) ActionResult(ResponseFormatter.appNotFound(action.appQuery, languageMix), false)
-                else ActionResult(actionResponseFormatter.format(action, languageMix), true)
-            }
-            is LokaIntent.SearchInApp -> when (
-                localActionExecutor.searchInApp(this, action.appQuery, action.query)
-            ) {
-                InAppSearchResult.OPENED -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
-                InAppSearchResult.UNSUPPORTED -> ActionResult(
-                    ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix),
-                    false
-                )
-                InAppSearchResult.UNAVAILABLE -> ActionResult(
-                    ResponseFormatter.appSearchUnavailable(action.appQuery, languageMix),
-                    false
-                )
-            }
-            is LokaIntent.SendWhatsAppMessage -> executeWhatsAppMessage(action, languageMix, canReadContacts = true)
-            is LokaIntent.OpenMaps -> if (localActionExecutor.openMaps(this, action.query)) {
-                ActionResult(actionResponseFormatter.format(action, languageMix), true)
-            } else {
-                ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
-            }
             is LokaIntent.DirectAnswer -> ActionResult(action.reply, true)
-            is LokaIntent.DeleteNote -> {
-                val count = localActionExecutor.deleteNotes(action.query)
-                ActionResult(ResponseFormatter.deleteConfirmed(count, isReminder = false, languageMix), count > 0)
-            }
-            is LokaIntent.DeleteReminder -> {
-                val count = localActionExecutor.deleteReminders(action.query)
-                ActionResult(ResponseFormatter.deleteConfirmed(count, isReminder = true, languageMix), count > 0)
-            }
+            is LokaIntent.UiAutomate,
             is LokaIntent.GetNews,
             is LokaIntent.Clarify,
-            is LokaIntent.Unknown -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
+            is LokaIntent.Unknown -> ActionResult(formatted, true)
+            else -> {
+                val execResult = executionCoordinator.execute(
+                    activityContext = this,
+                    intent = action,
+                    formattedResponse = formatted,
+                    rawTranscript = rawTranscript,
+                    canReadContacts = true
+                )
+                val uiMessage = when (execResult.status) {
+                    ExecutionOutcomeStatus.UNSUPPORTED -> when (action) {
+                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix)
+                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix)
+                        else -> execResult.message
+                    }
+                    ExecutionOutcomeStatus.FAILED -> when (action) {
+                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix)
+                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnavailable(action.appQuery, languageMix)
+                        else -> ResponseFormatter.localActionFailed(languageMix)
+                    }
+                    ExecutionOutcomeStatus.PARTIAL_SUCCESS -> when (action) {
+                        is LokaIntent.SendWhatsAppMessage -> ResponseFormatter.messageShareFallback(action.contactQuery, languageMix)
+                        else -> execResult.message
+                    }
+                    ExecutionOutcomeStatus.NEEDS_USER_ACTION -> when (action) {
+                        is LokaIntent.SendWhatsAppMessage -> formatted
+                        else -> execResult.message
+                    }
+                    ExecutionOutcomeStatus.SUCCESS -> formatted
+                    ExecutionOutcomeStatus.PERMISSION_REQUIRED,
+                    ExecutionOutcomeStatus.VERIFICATION_FAILED -> execResult.message
+                }
+                ActionResult(uiMessage, execResult.isSuccessful)
+            }
         }
     } catch (_: Exception) {
         ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
@@ -580,7 +1524,7 @@ class MainActivity : Activity() {
         WhatsAppOpenResult.UNAVAILABLE -> ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
     }
 
-    private fun handleDeleteConfirmationReply(transcript: String) {
+    private fun handleDeleteConfirmationReply(transcript: String, sttLanguageCode: String? = null) {
         recordingState = RecordingState.READY
         val sequence = pendingActionSequence ?: run {
             awaitingDeleteConfirmation = false
@@ -588,11 +1532,16 @@ class MainActivity : Activity() {
             return
         }
         val action = sequence.actions.getOrNull(sequence.nextActionIndex)
-        val mix = sequence.utterance.languageMix
+        val mix = resolveReplyMix(transcript, sttLanguageCode, sequence.utterance.languageMix)
+        val replyLangCode = sttLanguageCode ?: sequence.sttLanguageCode
         transcriptText.text = transcript
         val lower = transcript.trim().lowercase()
-        val isYes = Regex("""(?i)\b(yes|yeah|yep|sure|confirm|ok|okay|delete|haan|ha|kar\s+do|houdu|howdu|haudu|maadu)\b""").containsMatchIn(lower)
-        val isNo = Regex("""(?i)\b(no|nope|nah|cancel|stop|don't|dont|nahi|mat\s+karo|rehne\s+do|beda)\b""").containsMatchIn(lower)
+        val isYes = Regex(
+            """(?i)\b(yes|yeah|yep|yup|sure|confirm|ok|okay|delete|haan|ha|ji|kar\s+do|theek\s+hai|houdu|howdu|haudu|sari|maadu)\b|(?<!\p{L})(?:हाँ|हां|जी|ठीक\s+है|कर\s+दो|ಹೌದು|ಸರಿ|ಮಾಡು|ஆம்|అవును|അതെ|হ্যাঁ|हो)(?!\p{L})"""
+        ).containsMatchIn(lower)
+        val isNo = Regex(
+            """(?i)\b(no|nope|nah|cancel|stop|don't|dont|nahi|mat\s+karo|rehne\s+do|chhodo|beda|illa)\b|(?<!\p{L})(?:नहीं|नही|मत\s+करो|रहने\s+दो|छोड़ो|ಬೇಡ|ಇಲ್ಲ|ಇಲ್ಲಾ|இல்லை|வேண்டாம்|వద్దు|కాదు|വേണ്ട|ना|না)(?!\p{L})"""
+        ).containsMatchIn(lower)
 
         when {
             isYes && !isNo && (action is LokaIntent.DeleteNote || action is LokaIntent.DeleteReminder) -> {
@@ -601,6 +1550,10 @@ class MainActivity : Activity() {
                 sequence.responses += result.response
                 sequence.allActionsSucceeded = sequence.allActionsSucceeded && result.succeeded
                 sequence.nextActionIndex++
+                pendingActionSequence = sequence.copy(
+                    utterance = sequence.utterance.copy(languageMix = mix),
+                    sttLanguageCode = replyLangCode
+                )
                 runNextAction()
             }
             isNo -> {
@@ -608,15 +1561,53 @@ class MainActivity : Activity() {
                 sequence.responses += ResponseFormatter.deleteCancelled(mix)
                 sequence.allActionsSucceeded = false
                 sequence.nextActionIndex++
+                pendingActionSequence = sequence.copy(
+                    utterance = sequence.utterance.copy(languageMix = mix),
+                    sttLanguageCode = replyLangCode
+                )
                 runNextAction()
             }
             else -> {
                 val rePrompt = ResponseFormatter.confirmDeletePrompt(action ?: LokaIntent.Unknown(""), mix)
                 responseText.text = rePrompt
-                voiceResponder.speak(rePrompt, mix, isOnline = isOnline)
+                voiceResponder.speak(
+                    rePrompt,
+                    mix,
+                    isOnline = isOnline,
+                    sttLanguageCode = replyLangCode ?: preferredSpeechLanguage()
+                )
             }
         }
         renderState()
+    }
+
+    private fun sanitizeSttLanguageCode(transcript: String, sttLanguageCode: String?): String? {
+        val isPureAsciiEnglish = selectedAssistantLanguage == AssistantLanguage.ENGLISH &&
+            LanguageMixDetector.detect(transcript) == LanguageMix.ENGLISH &&
+            transcript.none { it.code > 127 }
+        return if (isPureAsciiEnglish && sttLanguageCode?.startsWith("hi", ignoreCase = true) == true) {
+            AssistantLanguage.ENGLISH.code
+        } else {
+            sttLanguageCode
+        }
+    }
+
+    private fun resolveReplyMix(
+        transcript: String,
+        sttLanguageCode: String?,
+        fallback: LanguageMix
+    ): LanguageMix {
+        val detected = LanguageMixDetector.detect(transcript)
+        if (detected != LanguageMix.ENGLISH) return detected
+        val hasNonAscii = transcript.any { it.code > 127 }
+        return when {
+            sttLanguageCode?.startsWith("kn", ignoreCase = true) == true &&
+                (hasNonAscii || selectedAssistantLanguage == AssistantLanguage.KANNADA) -> LanguageMix.KANNADA_ENGLISH
+            sttLanguageCode?.startsWith("hi", ignoreCase = true) == true &&
+                (hasNonAscii || selectedAssistantLanguage == AssistantLanguage.HINDI) -> LanguageMix.HINGLISH
+            sttLanguageCode?.startsWith("en", ignoreCase = true) == true -> LanguageMix.ENGLISH
+            else -> fallback
+        }
     }
 
     private fun onActionPermissionResult(granted: Boolean, deniedMessage: (org.loka.lite.engine.LanguageMix) -> String) {
@@ -657,7 +1648,7 @@ class MainActivity : Activity() {
         }
 
         if (notes.isEmpty()) {
-            val dialog = AlertDialog.Builder(this)
+            val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Saved notes")
                 .setMessage("No notes saved yet.")
                 .setPositiveButton("Close", null)
@@ -667,45 +1658,76 @@ class MainActivity : Activity() {
             return
         }
 
+        var notesDialog: AlertDialog? = null
         val noteList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
-        notes.forEach { note -> noteList.addView(createNoteRow(note), matchWidthWrap()) }
+        notes.forEach { note ->
+            noteList.addView(createNoteRow(note) {
+                notesDialog?.dismiss()
+                showNoteOptions(note)
+            }, matchWidthWrap())
+        }
         val scroll = ScrollView(this).apply {
             addView(noteList)
             isFillViewport = false
         }
-        val dialog = AlertDialog.Builder(this)
+        notesDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Saved notes (${notes.size})")
             .setView(scroll)
             .setPositiveButton("Close", null)
+            .create()
+        notesDialog.setOnShowListener { styleLokaDialog(notesDialog) }
+        notesDialog.show()
+    }
+
+    private fun showNoteOptions(note: NoteEntity) {
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Note")
+            .setMessage(note.content)
+            .setPositiveButton("Copy") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("LOKA Note", note.content))
+                Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Delete") { _, _ ->
+                localActionExecutor.deleteNotes(note.content)
+                Toast.makeText(this, "Note deleted", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Back") { _, _ -> showSavedNotes() }
             .create()
         dialog.setOnShowListener { styleLokaDialog(dialog) }
         dialog.show()
     }
 
     private fun styleLokaDialog(dialog: AlertDialog) {
-        dialog.window?.setBackgroundDrawable(roundedSurface(getColor(R.color.loka_surface), dp(24)))
+        dialog.window?.setBackgroundDrawable(getDrawable(R.drawable.conversation_card))
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.loka_teal_dark))
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(getColor(R.color.loka_recording))
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(getColor(R.color.loka_muted))
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(getColor(R.color.loka_muted))
     }
 
-    private fun createNoteRow(note: NoteEntity): View {
+    private fun createNoteRow(note: NoteEntity, onClick: () -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = roundedSurface(getColor(R.color.loka_surface_alt), dp(18))
+            background = getDrawable(R.drawable.conversation_card)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
         }
         row.addView(TextView(this).apply {
             text = note.content
-            textSize = 17f
+            textSize = 16f
             setTextColor(getColor(R.color.loka_navy))
         }, matchWidthWrap())
         row.addView(TextView(this).apply {
             text = Instant.ofEpochMilli(note.createdAtMillis)
                 .atZone(ZoneId.systemDefault())
                 .format(intentTimeFormatter)
-            textSize = 14f
+            textSize = 13f
             setTextColor(getColor(R.color.loka_muted))
             setPadding(0, dp(4), 0, 0)
         }, matchWidthWrap())
@@ -720,45 +1742,413 @@ class MainActivity : Activity() {
             val formattedTime = Instant.ofEpochMilli(intent.triggerAtMillis)
                 .atZone(ZoneId.systemDefault())
                 .format(intentTimeFormatter)
-            "CreateReminder(title=\"${intent.title}\", time=\"$formattedTime\")"
+            "Reminder · ${intent.title} · $formattedTime"
         }
-        is LokaIntent.SaveNote -> "SaveNote(content=\"${intent.content}\")"
-        is LokaIntent.DeleteNote -> "DeleteNote(query=\"${intent.query}\")"
-        is LokaIntent.DeleteReminder -> "DeleteReminder(query=\"${intent.query}\")"
-        is LokaIntent.OpenApp -> "OpenApp(appQuery=\"${intent.appQuery}\")"
-        is LokaIntent.SearchInApp -> "SearchInApp(app=\"${intent.appQuery}\", query=\"${intent.query}\")"
-        is LokaIntent.SendWhatsAppMessage -> "SendWhatsAppMessage(contact=\"${intent.contactQuery}\")"
-        is LokaIntent.GetNews -> "GetNews(query=\"${intent.query}\")"
-        is LokaIntent.OpenMaps -> "OpenMaps(query=\"${intent.query}\")"
+        is LokaIntent.SaveNote -> "Note saved"
+        is LokaIntent.DeleteNote -> "Delete note"
+        is LokaIntent.DeleteReminder -> "Delete reminder"
+        is LokaIntent.OpenApp -> "Open ${intent.appQuery}"
+        is LokaIntent.SearchInApp -> "Search ${intent.appQuery}"
+        is LokaIntent.UiAutomate -> "In-app · ${intent.instruction}"
+        is LokaIntent.SendWhatsAppMessage -> "WhatsApp · ${intent.contactQuery}"
+        is LokaIntent.GetNews -> "News · ${intent.query}"
+        is LokaIntent.OpenMaps -> "Maps · ${intent.query}"
         is LokaIntent.DirectAnswer -> "Answer"
-        is LokaIntent.Clarify -> "Clarify"
-        is LokaIntent.Unknown -> "Unknown"
+        is LokaIntent.Clarify -> "Clarifying"
+        is LokaIntent.Unknown -> "Unrecognized"
     }
 
     private fun renderState() {
+        val copy = uiCopy()
         val (label, listening) = when (recordingState) {
-            RecordingState.READY -> (if (isOnline) "Ready" else "Offline mode · Ready") to false
-            RecordingState.LISTENING -> "Listening… Tap again to stop" to true
-            RecordingState.PROCESSING -> "Processing…" to false
+            RecordingState.READY -> (if (isOnline) copy.ready else copy.offlineReady) to false
+            RecordingState.LISTENING -> copy.listening to true
+            RecordingState.PROCESSING -> copy.working to false
         }
         statusText.text = label
-        pushToTalkButton.text = when (recordingState) {
-            RecordingState.READY -> "🎙"
-            RecordingState.LISTENING -> "■"
-            RecordingState.PROCESSING -> "…"
-        }
-        pushToTalkButton.isEnabled = recordingState != RecordingState.PROCESSING
-        pushToTalkButton.alpha = if (recordingState == RecordingState.PROCESSING) 0.65f else 1f
+        statusDot.background = ovalDrawable(
+            getColor(
+                when {
+                    listening -> R.color.loka_recording
+                    !isOnline -> R.color.loka_muted
+                    recordingState == RecordingState.PROCESSING -> R.color.loka_teal_dark
+                    else -> R.color.loka_cyan
+                }
+            )
+        )
+        pushToTalkButton.isEnabled = recordingState != RecordingState.PROCESSING || uiAutomationActive
+        pushToTalkButton.alpha = if (recordingState == RecordingState.PROCESSING && !uiAutomationActive) 0.6f else 1f
+        pushToTalkButton.setImageResource(
+            if (listening || uiAutomationActive) R.drawable.ic_stop else R.drawable.ic_mic
+        )
+        pushToTalkButton.background = getDrawable(
+            when (recordingState) {
+                RecordingState.READY -> R.drawable.loka_mic_button
+                RecordingState.LISTENING -> R.drawable.loka_mic_button_listening
+                RecordingState.PROCESSING -> R.drawable.loka_mic_button_processing
+            }
+        )
         pushToTalkButton.contentDescription = when (recordingState) {
             RecordingState.READY -> "Push to talk. Tap once to start listening."
             RecordingState.LISTENING -> "Listening. Tap to stop."
-            RecordingState.PROCESSING -> "Processing your request."
+            RecordingState.PROCESSING -> if (uiAutomationActive) "Tap to stop in-app navigation." else "Processing your request."
         }
-        statusText.setTextColor(getColor(if (listening) R.color.loka_recording else R.color.loka_navy))
-        statusText.background = roundedSurface(
-            getColor(if (listening) R.color.loka_surface_alt else R.color.loka_surface),
-            dp(24)
-        )
+        micCaptionText.text = when (recordingState) {
+            RecordingState.READY -> copy.tapToSpeak
+            RecordingState.LISTENING -> copy.listeningTapToFinish
+            RecordingState.PROCESSING -> if (uiAutomationActive) "Working in another app · Tap to stop" else copy.processingAction
+        }
+        if (listening) startMicPulse() else stopMicPulse()
+        if (::chatMicButton.isInitialized) {
+            chatMicButton.isEnabled = recordingState != RecordingState.PROCESSING
+            chatMicButton.alpha = if (recordingState == RecordingState.PROCESSING) 0.55f else 1f
+            chatMicButton.setImageResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic)
+            chatMicButton.background = getDrawable(
+                when (recordingState) {
+                    RecordingState.READY -> R.drawable.loka_pill_button
+                    RecordingState.LISTENING -> R.drawable.loka_mic_button_listening
+                    RecordingState.PROCESSING -> R.drawable.loka_mic_button_processing
+                }
+            )
+        }
+    }
+
+    private fun startMicPulse() {
+        if (micPulseAnimator?.isRunning == true) return
+        micHaloView.background = ovalDrawable(0x3D_FB7185)
+        micHaloView.alpha = 0.85f
+        micPulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
+            micHaloView,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.94f, 1.18f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.94f, 1.18f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 0.85f, 0.15f)
+        ).apply {
+            duration = 1100L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+    }
+
+    private fun stopMicPulse() {
+        micPulseAnimator?.cancel()
+        micPulseAnimator = null
+        micHaloView.scaleX = 1f
+        micHaloView.scaleY = 1f
+        micHaloView.alpha = 0f
+    }
+
+    private fun activeChat(): ChatThread {
+        if (chatThreads.isEmpty()) {
+            chatThreads += ChatThread(id = "chat-1", title = "Chat 1")
+            activeChatId = "chat-1"
+        }
+        return chatThreads.firstOrNull { it.id == activeChatId } ?: chatThreads.first().also {
+            activeChatId = it.id
+        }
+    }
+
+    private fun updateChatThreadLabel() {
+        if (::chatThreadButton.isInitialized) {
+            chatThreadButton.text = "${activeChat().title}  ▾"
+        }
+    }
+
+    private fun loadChatHistory() {
+        chatThreads.clear()
+        val threadsRaw = languagePreferences.getString(CHAT_THREADS_KEY, null)
+        if (threadsRaw != null) {
+            try {
+                val arr = JSONArray(threadsRaw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id").ifBlank { "chat-${i + 1}" }
+                    val title = obj.optString("title").ifBlank { "Chat ${i + 1}" }
+                    val msgs = mutableListOf<ChatEntry>()
+                    val msgArr = obj.optJSONArray("messages")
+                    if (msgArr != null) {
+                        for (j in 0 until msgArr.length()) {
+                            val m = msgArr.getJSONObject(j)
+                            val role = m.optString("role")
+                            val text = m.optString("text")
+                            if ((role == "user" || role == "assistant") && text.isNotBlank()) {
+                                msgs += ChatEntry(role, text)
+                            }
+                        }
+                    }
+                    chatThreads += ChatThread(id, title, msgs)
+                }
+            } catch (_: Exception) {
+                chatThreads.clear()
+            }
+        }
+        if (chatThreads.isEmpty()) {
+            val legacy = mutableListOf<ChatEntry>()
+            val legacyRaw = languagePreferences.getString(CHAT_HISTORY_KEY, null)
+            if (legacyRaw != null) {
+                try {
+                    val array = JSONArray(legacyRaw)
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        val role = obj.optString("role")
+                        val text = obj.optString("text")
+                        if ((role == "user" || role == "assistant") && text.isNotBlank()) {
+                            legacy += ChatEntry(role, text)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            chatThreads += ChatThread("chat-1", "Chat 1", legacy)
+        }
+        activeChatId = languagePreferences.getString(ACTIVE_CHAT_ID_KEY, null)
+            ?.takeIf { id -> chatThreads.any { it.id == id } }
+            ?: chatThreads.first().id
+    }
+
+    private fun saveChatHistory() {
+        val arr = JSONArray()
+        chatThreads.forEach { thread ->
+            val msgs = JSONArray()
+            thread.messages.takeLast(MAX_CHAT_MESSAGES).forEach { entry ->
+                msgs.put(JSONObject().put("role", entry.role).put("text", entry.text))
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", thread.id)
+                    .put("title", thread.title)
+                    .put("messages", msgs)
+            )
+        }
+        languagePreferences.edit()
+            .putString(CHAT_THREADS_KEY, arr.toString())
+            .putString(ACTIVE_CHAT_ID_KEY, activeChatId)
+            .apply()
+    }
+
+    private fun renderChatMessages() {
+        updateChatThreadLabel()
+        if (!::chatMessagesLayout.isInitialized) return
+        chatMessagesLayout.removeAllViews()
+        val messages = activeChat().messages
+        if (messages.isEmpty()) {
+            val emptyCard = TextView(this).apply {
+                text = "This chat remembers your thread so you can ask follow-up questions by voice or text.\n\nThe main Actions button stays stateless and never retains memory."
+                textSize = 15f
+                setLineSpacing(dp(4).toFloat(), 1f)
+                setTextColor(getColor(R.color.loka_muted))
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+                setBackgroundResource(R.drawable.conversation_card)
+            }
+            chatMessagesLayout.addView(emptyCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
+            return
+        }
+        messages.forEach { entry ->
+            chatMessagesLayout.addView(createChatBubble(entry))
+        }
+        chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun createChatBubble(entry: ChatEntry): View {
+        val isUser = entry.role == "user"
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val bubble = TextView(this).apply {
+            text = entry.text
+            textSize = 15f
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setTextColor(getColor(R.color.loka_navy))
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+            setBackgroundResource(if (isUser) R.drawable.chat_bubble_user else R.drawable.chat_bubble_assistant)
+        }
+        wrapper.addView(bubble)
+        return wrapper
+    }
+
+    private fun sendChatMessage(
+        overrideMessage: String? = null,
+        fromVoice: Boolean = false,
+        sttLanguageCode: String? = null
+    ) {
+        if (isChatSending) return
+        val message = (overrideMessage ?: chatInputEdit.text.toString()).trim()
+        if (message.isEmpty()) return
+        if (!isOnline || sarvamClient == null) {
+            val offlineMsg = "Chat memory requires an internet connection and Sarvam API key."
+            Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
+            if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
+            return
+        }
+        chatInputEdit.setText("")
+        val thread = activeChat()
+        val priorHistory = thread.messages.map { it.role to it.text }
+        thread.messages += ChatEntry("user", message)
+        saveChatHistory()
+        renderChatMessages()
+
+        isChatSending = true
+        chatSendButton.isEnabled = false
+        chatSendButton.alpha = 0.55f
+
+        nluExecutor.execute {
+            val reply = try {
+                val rawReply = sarvamClient.chat(priorHistory, message, OffsetDateTime.now().toString())
+                val userAskedHindi = LanguageMixDetector.detect(message) == LanguageMix.HINGLISH ||
+                    Regex("[\u0900-\u097F]").containsMatchIn(message)
+                val unexpectedDevanagari = !userAskedHindi &&
+                    selectedAssistantLanguage != AssistantLanguage.HINDI &&
+                    Regex("[\u0900-\u097F]").containsMatchIn(rawReply)
+                if (unexpectedDevanagari) {
+                    sarvamClient.chat(
+                        priorHistory,
+                        "$message (Reply strictly in ${selectedAssistantLanguage.displayName}; do not use Hindi.)",
+                        OffsetDateTime.now().toString()
+                    )
+                } else {
+                    rawReply
+                }
+            } catch (_: Exception) {
+                "Sorry, I couldn’t reach the chat service right now."
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                isChatSending = false
+                chatSendButton.isEnabled = true
+                chatSendButton.alpha = 1f
+                thread.messages += ChatEntry("assistant", reply)
+                saveChatHistory()
+                renderChatMessages()
+                if (fromVoice) {
+                    val safeLangCode = sanitizeSttLanguageCode(message, sttLanguageCode)
+                    val replyMix = resolveReplyMix(reply, safeLangCode, LanguageMix.ENGLISH)
+                    voiceResponder.speak(
+                        reply,
+                        replyMix,
+                        isOnline = isOnline,
+                        sttLanguageCode = safeLangCode ?: preferredSpeechLanguage()
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showChatThreadsDialog() {
+        val current = activeChat()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        var dialog: AlertDialog? = null
+        chatThreads.forEach { thread ->
+            val selected = thread.id == current.id
+            val row = TextView(this).apply {
+                text = if (selected) "✓  ${thread.title} (${thread.messages.size})" else "${thread.title} (${thread.messages.size})"
+                textSize = 16f
+                typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                setTextColor(getColor(if (selected) R.color.loka_teal_dark else R.color.loka_navy))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = roundedSurface(getColor(if (selected) R.color.loka_surface_alt else R.color.loka_surface), dp(14))
+                setOnClickListener {
+                    activeChatId = thread.id
+                    saveChatHistory()
+                    renderChatMessages()
+                    dialog?.dismiss()
+                }
+            }
+            container.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+        val scroll = ScrollView(this).apply { addView(container) }
+        dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Chats")
+            .setView(scroll)
+            .setPositiveButton("+ New chat") { _, _ ->
+                val newIndex = chatThreads.size + 1
+                val newThread = ChatThread(id = "chat-${System.currentTimeMillis()}", title = "Chat $newIndex")
+                chatThreads += newThread
+                activeChatId = newThread.id
+                saveChatHistory()
+                renderChatMessages()
+            }
+            .setNeutralButton("Rename") { _, _ ->
+                showRenameChatDialog(current)
+            }
+            .setNegativeButton("Delete") { _, _ ->
+                confirmDeleteChatThread(current)
+            }
+            .create()
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun showRenameChatDialog(thread: ChatThread) {
+        val input = EditText(this).apply {
+            setText(thread.title)
+            setTextColor(getColor(R.color.loka_navy))
+            setSelection(text.length)
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Rename chat")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val updated = input.text.toString().trim()
+                if (updated.isNotEmpty()) {
+                    thread.title = updated
+                    saveChatHistory()
+                    renderChatMessages()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun confirmDeleteChatThread(thread: ChatThread) {
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Delete \"${thread.title}\"?")
+            .setMessage("This permanently removes this chat thread from your device.")
+            .setPositiveButton("Delete") { _, _ ->
+                chatThreads.removeAll { it.id == thread.id }
+                if (chatThreads.isEmpty()) {
+                    chatThreads += ChatThread(id = "chat-1", title = "Chat 1")
+                }
+                activeChatId = chatThreads.first().id
+                saveChatHistory()
+                renderChatMessages()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun confirmClearChatHistory() {
+        val thread = activeChat()
+        if (thread.messages.isEmpty()) return
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Clear \"${thread.title}\"?")
+            .setMessage("This removes the messages in this conversation thread from this device.")
+            .setPositiveButton("Clear") { _, _ ->
+                thread.messages.clear()
+                saveChatHistory()
+                renderChatMessages()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener { styleLokaDialog(dialog) }
+        dialog.show()
     }
 
     private fun updateConnectivity() {
@@ -777,11 +2167,16 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun ovalDrawable(color: Int) = android.graphics.drawable.GradientDrawable().apply {
+        shape = android.graphics.drawable.GradientDrawable.OVAL
+        setColor(color)
+    }
+
     private fun roundedSurface(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
         shape = android.graphics.drawable.GradientDrawable.RECTANGLE
         setColor(color)
         cornerRadius = radius.toFloat()
-        setStroke(dp(1), 0x303F426A)
+        setStroke(dp(1), 0x30FFFFFF)
     }
 
     private fun matchWidthWrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
