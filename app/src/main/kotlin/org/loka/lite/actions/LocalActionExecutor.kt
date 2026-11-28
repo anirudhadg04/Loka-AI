@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.telephony.PhoneNumberUtils
 import org.loka.lite.reminders.ReminderAlarmReceiver
@@ -14,6 +15,9 @@ import org.loka.lite.storage.LokaDatabase
 import org.loka.lite.storage.NoteEntity
 import org.loka.lite.storage.ReminderEntity
 import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class WhatsAppOpenResult { PREFILLED_IN_WHATSAPP, SHARE_SHEET, UNAVAILABLE }
@@ -77,7 +81,28 @@ class LocalActionExecutor(context: Context) {
             database.deleteReminder(reminder.id)
             throw error
         }
+
+        val reminderTime = Instant.ofEpochMilli(reminder.triggerAtMillis).atZone(ZoneId.systemDefault())
+        val formattedTime = reminderTime.format(DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH))
+        database.saveNote("Reminder: ${reminder.title} ($formattedTime)")
+        setSystemClockAlarm(reminder.title, reminderTime.hour, reminderTime.minute)
+
         return reminder
+    }
+
+    private fun setSystemClockAlarm(message: String, hour: Int, minute: Int) {
+        val clockIntent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            appContext.startActivity(clockIntent)
+        } catch (_: Exception) {
+            // Device/emulator may not have a Clock app handling ACTION_SET_ALARM.
+        }
     }
 
     fun launchApp(activityContext: Context, appQuery: String): String? {

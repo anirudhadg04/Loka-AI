@@ -65,7 +65,7 @@ class SarvamNluClient(
         SEARCH_IN_APP, OPEN_MAPS, ANSWER, or CLARIFY.
         slots must contain string fields title, trigger_iso, content, app_query, contact_query,
         message, and query. Use empty strings for unused fields.
-        For CREATE_REMINDER, put an ISO-8601 date-time with UTC offset in trigger_iso.
+        For CREATE_REMINDER, put an ISO-8601 date-time with UTC offset in trigger_iso, and set title to a concise, contextual alarm/reminder label (for example, "Call Mom", "Take medicine", "Wake up") without filler words like "set", "alarm", "reminder", or "remind me".
         For DELETE_NOTE or DELETE_REMINDER, put the matching keyword (or "all") in query.
         For OPEN_MAPS, query must describe the actual place/category to search, without inventing a location.
         For SEARCH_IN_APP, use app_query="Google Play Store" only when the user explicitly asks to search
