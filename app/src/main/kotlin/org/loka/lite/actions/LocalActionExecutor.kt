@@ -105,29 +105,46 @@ class LocalActionExecutor(context: Context) {
         }
     }
 
-    fun launchApp(activityContext: Context, appQuery: String): String? {
+    fun launchApp(
+        activityContext: Context,
+        appQuery: String,
+        resolvedPackageName: String? = null
+    ): String? {
         val normalizedQuery = normalizeAppName(appQuery)
-        if (normalizedQuery.isEmpty()) return null
-        val candidateQueries = appSearchCandidates(normalizedQuery)
+        if (normalizedQuery.isEmpty() && resolvedPackageName.isNullOrBlank()) return null
 
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val matches = appContext.packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { resolveInfo ->
-                val label = resolveInfo.loadLabel(appContext.packageManager)?.toString()?.trim().orEmpty()
-                val packageName = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
-                if (label.isEmpty()) return@mapNotNull null
-                val normalizedLabel = normalizeAppName(label)
-                val score = candidateQueries.mapNotNull { query -> appMatchScore(normalizedLabel, query) }.minOrNull()
-                    ?: return@mapNotNull null
-                AppMatch(packageName, label, score)
-            }
-            .sortedWith(compareBy<AppMatch> { it.score }.thenBy { it.label.length })
+        val pm = appContext.packageManager
+        val targetPackage: String
+        val displayLabel: String
+        if (!resolvedPackageName.isNullOrBlank()) {
+            targetPackage = resolvedPackageName
+            displayLabel = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(resolvedPackageName, 0)).toString()
+            }.getOrDefault(appQuery.ifBlank { resolvedPackageName })
+        } else {
+            val candidateQueries = CapabilityResolver.appSearchCandidates(normalizedQuery)
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val matches = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+                .mapNotNull { resolveInfo ->
+                    val label = resolveInfo.loadLabel(pm)?.toString()?.trim().orEmpty()
+                    val packageName = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
+                    if (label.isEmpty()) return@mapNotNull null
+                    val normalizedLabel = normalizeAppName(label)
+                    val score = candidateQueries.mapNotNull { q -> CapabilityResolver.appMatchScore(normalizedLabel, q) }.minOrNull()
+                        ?: return@mapNotNull null
+                    AppMatch(packageName, label, score)
+                }
+                .sortedWith(compareBy<AppMatch> { it.score }.thenBy { it.label.length })
 
-        val match = matches.firstOrNull() ?: return null
-        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(match.packageName) ?: return null
+            val match = matches.firstOrNull() ?: return null
+            targetPackage = match.packageName
+            displayLabel = match.label
+        }
+
+        val launchIntent = pm.getLaunchIntentForPackage(targetPackage) ?: return null
         return try {
             activityContext.startActivity(launchIntent)
-            match.label
+            displayLabel
         } catch (_: ActivityNotFoundException) {
             null
         } catch (_: SecurityException) {
@@ -151,10 +168,19 @@ class LocalActionExecutor(context: Context) {
         }
     }
 
-    /** Runs an explicitly supported app capability; arbitrary app-screen automation is not attempted. */
-    fun searchInApp(activityContext: Context, appQuery: String, searchQuery: String): InAppSearchResult {
-        val intent = AppCapabilityRegistry.createSearchIntent(appQuery, searchQuery)
-            ?: return InAppSearchResult.UNSUPPORTED
+    /** Runs an explicitly supported app capability; arbitrary app-screen automation is handled via bounded Accessibility. */
+    fun searchInApp(
+        activityContext: Context,
+        appQuery: String,
+        searchQuery: String,
+        resolvedPackageName: String? = null
+    ): InAppSearchResult {
+        val intent = AppCapabilityRegistry.createSearchIntent(
+            appQuery = appQuery,
+            searchQuery = searchQuery,
+            packageManager = appContext.packageManager,
+            resolvedPackageName = resolvedPackageName
+        ) ?: return InAppSearchResult.UNSUPPORTED
         return try {
             activityContext.startActivity(intent)
             InAppSearchResult.OPENED
@@ -252,46 +278,6 @@ class LocalActionExecutor(context: Context) {
         }
         val digits = international.filter(Char::isDigit)
         return digits.takeIf { it.length in 8..15 }
-    }
-
-    private fun appSearchCandidates(query: String): List<String> {
-        val aliases = when (query) {
-            "mail" -> listOf("gmail", "mail")
-            "browser" -> listOf("chrome", "browser")
-            "photos", "photo" -> listOf("gallery", "photos", "google photos")
-            else -> emptyList()
-        }
-        return (listOf(query) + aliases).distinct()
-    }
-
-    private fun appMatchScore(label: String, query: String): Int? = when {
-        label == query -> 0
-        label.startsWith(query) -> 1
-        query.startsWith(label) -> 2
-        label.contains(query) -> 3
-        query.contains(label) -> 4
-        editDistance(label, query) <= maxOf(1, minOf(2, query.length / 5)) -> 5 + editDistance(label, query)
-        else -> null
-    }
-
-    private fun editDistance(left: String, right: String): Int {
-        if (left.isEmpty()) return right.length
-        if (right.isEmpty()) return left.length
-        var previous = IntArray(right.length + 1) { it }
-        for (leftIndex in left.indices) {
-            val current = IntArray(right.length + 1)
-            current[0] = leftIndex + 1
-            for (rightIndex in right.indices) {
-                val substitutionCost = if (left[leftIndex] == right[rightIndex]) 0 else 1
-                current[rightIndex + 1] = minOf(
-                    current[rightIndex] + 1,
-                    previous[rightIndex + 1] + 1,
-                    previous[rightIndex] + substitutionCost
-                )
-            }
-            previous = current
-        }
-        return previous[right.length]
     }
 
     private fun normalizeAppName(value: String): String {

@@ -46,11 +46,11 @@ class LokaEngineTest {
             english.formattedResponse
         )
         assertEquals(
-            "Theek hai, kal subah 10 baje Mom ko call karne ka reminder set kar diya hai.",
+            "ठीक है, कल सुबह 10 बजे Mom को call करने का reminder set कर दिया है।",
             hinglish.formattedResponse
         )
         assertEquals(
-            "Aaythu, naale morning 10 gantege Mom ge call maadoke reminder set maadiddini.",
+            "ಆಯ್ತು, ನಾಳೆ morning 10 ಗಂಟೆಗೆ Mom ಗೆ call ಮಾಡೋಕೆ reminder set ಮಾಡಿದ್ದೀನಿ.",
             kannadaEnglish.formattedResponse
         )
     }
@@ -365,6 +365,139 @@ class LokaEngineTest {
         val deleteReminder = pipeline.process("Delete Mom reminder")
         assertEquals(LokaIntent.DeleteReminder("Mom"), deleteReminder.intent)
         assertTrue(deleteReminder.formattedResponse.contains("yes to confirm", ignoreCase = true))
+    }
+
+    @Test
+    fun clarificationSessionCompletesAndCancelsMultiTurnCommands() {
+        val session = ClarificationSession()
+        val firstTurn = pipeline.process("Remind me to call Mom")
+        assertTrue(firstTurn.intent is LokaIntent.Clarify)
+
+        session.start(firstTurn.originalText, firstTurn.languageMix, sttLanguageCode = "en-IN")
+        val merged = session.mergeFollowUp("Tomorrow at 10")
+        session.clear()
+
+        val completed = pipeline.process(merged, sttLanguageCode = "en-IN")
+        assertTrue(completed.intent is LokaIntent.CreateReminder)
+        assertEquals("Call Mom", (completed.intent as LokaIntent.CreateReminder).title)
+
+        session.start("Remind me", LanguageMix.KANNADA_ENGLISH, sttLanguageCode = "kn-IN")
+        assertTrue(session.isCancellation("beda"))
+        assertTrue(session.isCancellation("ಬೇಡ"))
+        assertTrue(session.isCancellation("नहीं"))
+        assertTrue(session.isCancellation("cancel"))
+        session.clear()
+        assertEquals(null, session.pending)
+    }
+
+    @Test
+    fun multiAppSearchSanitizesDangerousPayloadsAndParsesCompoundIntents() {
+        assertEquals("hi", org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("  hi  "))
+        assertEquals(null, org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("javascript:alert(1)"))
+        assertEquals(null, org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("intent://scan/#Intent;end"))
+        assertEquals(null, org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("file:///etc/passwd"))
+        assertEquals(null, org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("https://evil.example/phish"))
+        assertEquals(null, org.loka.lite.actions.AppCapabilityRegistry.sanitizeQuery("bad\nquery"))
+
+        val ytSearch = pipeline.process("Open YouTube and search Kannada songs")
+        assertEquals(LokaIntent.SearchInApp("YouTube", "Kannada songs"), ytSearch.intent)
+
+        val multiAppJson = JSONObject()
+            .put("language_mix", "ENGLISH")
+            .put(
+                "intents",
+                org.json.JSONArray()
+                    .put(JSONObject().put("intent", "SEARCH_IN_APP").put("slots", emptySlots().put("app_query", "YouTube").put("query", "lo-fi beats")))
+                    .put(JSONObject().put("intent", "SEARCH_IN_APP").put("slots", emptySlots().put("app_query", "Google Play Store").put("query", "WhatsApp")))
+            )
+            .put("reply", "Searching YouTube for lo-fi beats and Google Play Store for WhatsApp.")
+            .toString()
+
+        val parsed = SarvamNluResponseParser.parseContract(multiAppJson, zoneId)
+        assertEquals(2, parsed.intents.size)
+        assertEquals(LokaIntent.SearchInApp("YouTube", "lo-fi beats"), parsed.intents[0])
+        assertEquals(LokaIntent.SearchInApp("Google Play Store", "WhatsApp"), parsed.intents[1])
+
+        val uiAutomateJson = JSONObject()
+            .put("language_mix", "ENGLISH")
+            .put(
+                "intents",
+                org.json.JSONArray()
+                    .put(JSONObject().put("intent", "UI_AUTOMATE").put("slots", emptySlots().put("app_query", "Malwarebytes").put("query", "click Scan Now")))
+            )
+            .put("reply", "Opening Malwarebytes and clicking Scan Now.")
+            .toString()
+        val uiParsed = SarvamNluResponseParser.parseContract(uiAutomateJson, zoneId)
+        assertEquals(LokaIntent.UiAutomate("Malwarebytes", "click Scan Now"), uiParsed.intent)
+    }
+
+    @Test
+    fun goalOrientedAppRequestsRouteToUiAutomationWithoutTapWords() {
+        assertEquals(
+            LokaIntent.UiAutomate("Settings", "enable dark mode"),
+            pipeline.process("Open Settings and enable dark mode").intent
+        )
+        assertEquals(
+            LokaIntent.UiAutomate("Settings", "Find my battery usage"),
+            pipeline.process("Find my battery usage in Settings").intent
+        )
+        assertEquals(
+            LokaIntent.UiAutomate("", "Find my battery usage"),
+            pipeline.process("Find my battery usage").intent
+        )
+        assertEquals(
+            LokaIntent.UiAutomate("Malwarebytes", "check my phone for viruses"),
+            pipeline.process("Open Malwarebytes and check my phone for viruses").intent
+        )
+        assertEquals(LokaIntent.OpenApp("WhatsApp"), pipeline.process("Open WhatsApp").intent)
+        assertEquals(
+            LokaIntent.SearchInApp("Google Play Store", "WhatsApp"),
+            pipeline.process("Find WhatsApp in Play Store").intent
+        )
+    }
+
+    @Test
+    fun englishInputNeverSwitchesToHindiFromNoisySttOrRemoteDrift() {
+        assertEquals(LanguageMix.ENGLISH, LanguageMixDetector.detect("How do I enable dark mode?"))
+        assertEquals(LanguageMix.ENGLISH, LanguageMixDetector.detect("Open Play Store and search hi"))
+
+        val rogueHindiClient = NluUnderstandingClient { _, _ ->
+            SarvamNluResponseParser.parseContract(
+                nluContract(
+                    language = "HINGLISH",
+                    intent = "ANSWER",
+                    reply = "यह जानकारी मैं दे सकता हूँ।"
+                )
+            )
+        }
+        val guardedRouter = DynamicNluRouter(
+            localPipeline = pipeline,
+            remoteClient = rogueHindiClient,
+            allowHindiRepliesProvider = { false }
+        )
+        val routed = guardedRouter.process("What is 2 plus 2?", sttLanguageCode = "en-IN", isOnline = true)
+        assertEquals(LanguageMix.ENGLISH, routed.languageMix)
+        assertTrue(routed.formattedResponse.none { it in '\u0900'..'\u097F' })
+    }
+
+    @Test
+    fun multiStepInAppWorkflowsStayUnifiedWithoutSplittingIntoFakeAppNames() {
+        val browserWorkflow = pipeline.process(
+            "Open Brave. Inside Brave, create a new tab and in that new tab open YouTube as a site and within the youtube.com search up hi."
+        )
+        assertEquals(1, browserWorkflow.intents.size)
+        assertTrue(browserWorkflow.intent is LokaIntent.UiAutomate)
+        val braveIntent = browserWorkflow.intent as LokaIntent.UiAutomate
+        assertEquals("Brave", braveIntent.appQuery)
+        assertTrue(braveIntent.instruction.contains("new tab", ignoreCase = true))
+        assertTrue(braveIntent.instruction.contains("youtube", ignoreCase = true))
+
+        val genericAppWorkflow = pipeline.process(
+            "Open Spotify, go to Your Library, and sort playlists by recently added."
+        )
+        assertEquals(1, genericAppWorkflow.intents.size)
+        assertTrue(genericAppWorkflow.intent is LokaIntent.UiAutomate)
+        assertEquals("Spotify", (genericAppWorkflow.intent as LokaIntent.UiAutomate).appQuery)
     }
 
     private fun emptySlots(): JSONObject = JSONObject()

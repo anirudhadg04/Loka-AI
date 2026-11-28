@@ -17,8 +17,18 @@ flowchart TD
     OfflineSTT -->|Transcript| LocalEngine["LokaPipeline (100% On-Device)<br/>LanguageMixDetector · RelativeTimeParser · IntentParser"]
     NLU -->|Fallback / Compound| LocalEngine
 
-    NLU -->|Allowlisted local intent| Exec["LocalActionExecutor.kt<br/>Reminders · Notes · PackageManager · WhatsApp · Maps"]
-    LocalEngine -->|Allowlisted local intent| Exec
+    NLU -->|Allowlisted local intent| Coord["ExecutionCoordinator.kt<br/>CapabilityResolver · ExecutionStrategySelector · ExecutionVerifier"]
+    LocalEngine -->|Allowlisted local intent| Coord
+    Dev["DeviceCapabilityManager.kt<br/>AppInventoryScanner · PermissionStateManager · DeviceProfile"] --> Coord
+    Dev -->|Installed app hints (local only)| LocalEngine
+
+    Coord -->|INTEGRATION_API| Integ["IntegrationExecutionAdapter"]
+    Coord -->|ANDROID_INTENT| IntAd["IntentExecutionAdapter"]
+    Coord -->|DEEP_LINK| DeepAd["DeepLinkExecutionAdapter"]
+    Coord -->|BOUNDED_ACCESSIBILITY| A11yAd["AccessibilityExecutionAdapter + LokaAccessibilityService"]
+    Integ --> Exec["LocalActionExecutor.kt<br/>Reminders · Notes · PackageManager · WhatsApp · Maps"]
+    IntAd --> Exec
+    DeepAd --> Exec
 
     NLU -->|GetNews(query) only| News["RestrictedNewsGateway.kt<br/>Fixed HTTPS RSS endpoint · Sanitized query"]
     LocalEngine -->|GetNews(query) only| News
@@ -38,20 +48,30 @@ flowchart TD
 
 ## 2. Module Map (`app/src/main/kotlin/org/loka/lite/`)
 
-- **`MainActivity.kt`**: Accessibility-first Push-to-Talk UI, runtime permission flows (`RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CONTACTS`), connectivity tracking, sequential compound action execution, and saved-notes dialog.
+- **`MainActivity.kt`**: Voice-first Push-to-Talk UI, runtime permission flows (`RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CONTACTS`), connectivity tracking, sequential action execution, user confirmation, and orchestration of bounded UI automation.
 - **`speech/`**:
   - `WavAudioRecorder.kt` — Captures 16 kHz mono 16-bit PCM WAV audio.
-  - `SarvamSpeechClient.kt` — Stateless `POST https://api.sarvam.ai/speech-to-text` (`saaras:v4`, `language_code="unknown"`, `mode="codemix"`); deletes temp WAV immediately.
+  - `AssistantLanguage.kt` — Shared supported language-code list for Sarvam speech, chat, and voice models; English is the default.
+  - `SarvamSpeechClient.kt` — Stateless `POST https://api.sarvam.ai/speech-to-text` (`saaras:v4`, selected language or `language_code="unknown"`, `mode="codemix"`); deletes temp WAV immediately.
   - `SpeechToTextManager.kt` — Routes online voice to Sarvam STT and offline voice to Android `SpeechRecognizer`.
   - `SarvamTtsClient.kt` — Stateless `POST https://api.sarvam.ai/text-to-speech` (`bulbul:v3`, supporting Sarvam's Indian languages + English).
   - `VoiceResponder.kt` — Plays ephemeral Sarvam WAV responses via `MediaPlayer` with Android `TextToSpeech` fallback.
 - **`nlu/` & `engine/`**:
-  - `NluUnderstandingClient.kt` & `SarvamNluClient.kt` — Stateless `POST https://api.sarvam.ai/v1/chat/completions` (`sarvam-105b-conversations`) returning strictly validated JSON intents and mirrored replies.
+  - `NluUnderstandingClient.kt` & `SarvamNluClient.kt` — Stateless `POST https://api.sarvam.ai/v1/chat/completions` (`sarvam-105b-conversations`) returning strictly validated JSON intents and replies in the saved assistant language preference.
   - `LokaModels.kt` — `LanguageMix` and `LokaIntent` sealed hierarchy.
   - `LanguageMixDetector.kt`, `RelativeTimeParser.kt`, `IntentParser.kt`, `ResponseFormatter.kt`, `LokaPipeline.kt` — 100% on-device deterministic NLU fallback and compound-command splitter.
-- **`actions/`, `storage/`, `reminders/`**:
-  - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch (fuzzy + alias matching), `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
-  - `AppCapabilityRegistry.kt` — Maps supported app operations to documented app links/intents. Unknown apps do not get arbitrary screen automation.
+- **`device/`**:
+  - `DeviceProfile.kt` — Models OS version, distribution policy (`PRIVATE_DEV`, `PLAY_STORE`, `ENTERPRISE`), permissions, available execution methods, and discovered launchable apps.
+  - `AppInventoryScanner.kt` — Discovers visible launchable apps and public intent/URI support via `<queries>` and `PackageManager`.
+  - `PermissionStateManager.kt` — Tracks runtime and OS authorization states without requesting excessive permissions.
+  - `DeviceCapabilityManager.kt` — Builds and maintains the current device capability profile.
+- **`actions/`, `execution/`, `storage/`, `reminders/`**:
+  - `AppCapabilityRegistry.kt` — Registers curated capabilities and dynamically infers capabilities (`app.launch`, `dynamic.search`, `browser.web_search`, `maps.search_location`, `ui.operate_controls`) from the device's installed apps.
+  - `CapabilityResolver.kt` — Distinguishes installed, known, available, authorized, and executable capabilities and detects missing prerequisite integrations.
+  - `ExecutionCoordinator.kt`, `ExecutionStrategySelector.kt`, `ExecutionVerifier.kt`, `ExecutionEvidence.kt`, and execution adapters (`IntegrationExecutionAdapter.kt`, `IntentExecutionAdapter.kt`, `DeepLinkExecutionAdapter.kt`, `AccessibilityExecutionAdapter.kt`) — Select `INTEGRATION_API > ANDROID_INTENT > DEEP_LINK > BOUNDED_ACCESSIBILITY` and verify postconditions before reporting success.
+  - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch, `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
+- `LokaAccessibilityService.kt` + `UiAutomationModels.kt` — Optional user-enabled, bounded UI observation/action layer. It exposes sanitized nodes, performs dynamic per-control `dispatchGesture` taps/scrolls (with `ACTION_CLICK` fallback), rejects sensitive packages/prompts, enforces the 8-step and repeat-action limits, restricts confirmation prompts strictly to delete/remove actions, and verifies visible completion evidence.
+- `SarvamNluClient.chooseNextUiStep` — Stateless per-screen planner. It receives only the current user goal, compact visible node summaries, and minimal action history; third-party screen text is treated as untrusted input.
   - `LokaDatabase.kt` — Local SQLite storage (`NoteEntity`, `ReminderEntity`).
   - `ReminderAlarmReceiver.kt` — `BroadcastReceiver` firing local reminder notifications.
 - **`news/`**:
@@ -91,7 +111,7 @@ sealed class LokaIntent {
 | :--- | :--- |
 | **Private memory leaked to cloud** | `SarvamSpeechClient` and `SarvamNluClient` are stateless; `LokaDatabase` notes, reminders, and `ContactsContract` numbers never leave the device. |
 | **Ephemeral audio files** | Temporary `.wav` clips for both STT and TTS are deleted immediately after upload/playback. |
-| **Unauthorized device actions** | No root, no shell execution, no `AccessibilityService`; Kotlin strictly executes only allowlisted `LokaIntent` variants. |
+| **Unauthorized device actions** | No root or shell execution. In-app UI automation is limited to the user-enabled `LokaAccessibilityService`, validated accessible nodes, the active user goal, a step limit, sensitive-screen blocks, and separate confirmation for consequential actions. |
 | **Auto-sending messages** | WhatsApp opens `wa.me` pre-fill only; user always reviews and taps Send. |
 | **API key exposure** | `SARVAM_API_KEY` is read from gitignored `.env` into `BuildConfig` at build time. |
 | **News request privacy / SSRF** | `RestrictedNewsGateway` takes only a sanitized query and builds a URL on one fixed HTTPS host/path. Redirects are disabled; no user-supplied URL or private local data can be sent. Gateway Log exposes the exact query and URL. |

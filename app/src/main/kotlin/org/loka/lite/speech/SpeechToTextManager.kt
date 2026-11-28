@@ -29,6 +29,7 @@ class SpeechToTextManager(
     private var awaitingResult = false
     private var activeRecording = false
     private var activeSarvamSession = false
+    private var activePreferredLanguageCode: String? = null
     private var recognizer: SpeechRecognizer? = null
 
     fun isAvailable(): Boolean = sarvamClient != null || SpeechRecognizer.isRecognitionAvailable(context)
@@ -40,11 +41,12 @@ class SpeechToTextManager(
         "Speech recognition is unavailable on this device"
     }
 
-    fun startListening(isOnline: Boolean) {
+    fun startListening(isOnline: Boolean, preferredLanguageCode: String? = null) {
         if (awaitingResult) return
+        activePreferredLanguageCode = preferredLanguageCode
 
         if (!isOnline) {
-            startAndroidRecognizer(preferOffline = true)
+            startAndroidRecognizer(preferOffline = true, preferredLanguageCode = preferredLanguageCode)
             return
         }
 
@@ -100,10 +102,11 @@ class SpeechToTextManager(
         }
 
         onPartialTranscript("Transcribing with Sarvam AI…")
+        val requestLanguageCode = activePreferredLanguageCode
         try {
             networkExecutor.execute {
                 try {
-                    val result = client.transcribe(wavFile)
+                    val result = client.transcribe(wavFile, requestLanguageCode)
                     mainHandler.post {
                         if (!awaitingResult) return@post
                         awaitingResult = false
@@ -141,7 +144,7 @@ class SpeechToTextManager(
         recognizer = null
     }
 
-    private fun startAndroidRecognizer(preferOffline: Boolean) {
+    private fun startAndroidRecognizer(preferOffline: Boolean, preferredLanguageCode: String? = null) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             onRecognitionError("Offline speech recognition is not available on this device.")
             return
@@ -164,7 +167,8 @@ class SpeechToTextManager(
             activeSarvamSession = false
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: "en-IN"
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageCode)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
@@ -172,7 +176,8 @@ class SpeechToTextManager(
                     putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                     putStringArrayListExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                        arrayListOf("en-IN", "hi-IN", "kn-IN")
+                        preferredLanguageCode?.let { arrayListOf(languageCode) }
+                            ?: arrayListOf("en-IN", "hi-IN", "kn-IN")
                     )
                 }
             }

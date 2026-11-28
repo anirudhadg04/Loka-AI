@@ -27,6 +27,7 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "SARVAM_API_KEY", "\"$sarvamApiKey\"")
+        buildConfigField("String", "DISTRIBUTION_POLICY", "\"PRIVATE_DEV\"")
     }
 
     buildFeatures {

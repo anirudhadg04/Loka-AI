@@ -27,7 +27,7 @@ class SarvamSpeechClient(private val apiKey: String) {
         private const val TIMEOUT_MS = 20_000
     }
 
-    fun transcribe(wavFile: File): SarvamSttResult {
+    fun transcribe(wavFile: File, preferredLanguageCode: String? = null): SarvamSttResult {
         val boundary = "----LokaBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -41,8 +41,10 @@ class SarvamSpeechClient(private val apiKey: String) {
         try {
             DataOutputStream(BufferedOutputStream(connection.outputStream)).use { out ->
                 writeFormField(out, boundary, "model", MODEL)
-                writeFormField(out, boundary, "language_code", LANGUAGE_AUTO)
-                writeFormField(out, boundary, "mode", MODE)
+                val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: LANGUAGE_AUTO
+                val mode = if (languageCode == AssistantLanguage.ENGLISH.code) "transcribe" else MODE
+                writeFormField(out, boundary, "language_code", languageCode)
+                writeFormField(out, boundary, "mode", mode)
                 writeFilePart(out, boundary, "file", wavFile)
                 out.writeBytes("--$boundary--\r\n")
                 out.flush()

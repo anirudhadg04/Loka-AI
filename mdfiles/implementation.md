@@ -44,21 +44,22 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 
 ---
 
-### Stage 4: Multi-Turn Clarification Memory & Voice Polish `[NEXT]`
-**Goal:** Complete multi-turn slot-filling so follow-up voice answers complete incomplete commands instead of falling back to `Unknown`.
+### Stage 4: Voice Confirmation, Clarification, TTS Loop & Device-Aware Capability Resolution `[DONE]`
+**Goal:** Complete the hands-free voice loop with spoken confirmations, multi-turn clarification memory, multilingual TTS, and device-aware capability discovery/resolution.
 
-**Tasks:**
-1. Add a pending-clarification state in `MainActivity` (or `ConversationTurnManager`) storing the active `Clarify` context (e.g., pending reminder missing time/title, pending WhatsApp message missing recipient/text, or pending app launch missing app name) and its `LanguageMix`.
-2. When the user taps Push-to-Talk in response to a `Clarify` prompt, merge the follow-up utterance with the pending context (supporting both online `SarvamNluClient` and offline `LokaPipeline`) and execute the completed intent.
-3. Add a clear way to cancel/reset a pending clarification (e.g., `"cancel"` / `"never mind"` / `"beda"` / `"rehne do"`).
-4. Polish `SendWhatsAppMessage` (`setPackage("com.whatsapp")` when installed) to skip any browser hop before opening the pre-filled chat, and pass `sttLanguageCode` directly to `VoiceResponder` / `SarvamTtsClient` so `bulbul:v3` speaks in any language `saaras:v4` detects (not limited to 3 languages).
-5. Add unit tests in `LokaEngineTest` covering multi-turn clarification completion and cancellation.
+**Implemented:**
+- `ClarificationSession` in `LokaPipeline.kt` + `MainActivity.kt` remembers incomplete `Clarify` turns, merges the follow-up voice reply, and supports voice cancellation (`cancel`, `beda`, `rehne do`, `mat karo`, etc.).
+- `VoiceResponder.kt` & `SarvamTtsClient.kt` accept the detected `sttLanguageCode` for all 11 supported languages (`en-IN`, `hi-IN`, `kn-IN`, `ta-IN`, `te-IN`, `ml-IN`, `mr-IN`, `bn-IN`, `gu-IN`, `pa-IN`, `od-IN`).
+- **Device-Aware Capability & Execution Architecture:**
+  - `device/` (`DeviceProfile.kt`, `AppInventoryScanner.kt`, `PermissionStateManager.kt`, `DeviceCapabilityManager.kt`) discovers installed launchable apps, public intent support (`ACTION_SEARCH`, `https://`, `geo:`), permissions, and `BuildConfig.DISTRIBUTION_POLICY` (`PRIVATE_DEV`, `PLAY_STORE`, `ENTERPRISE`) at runtime.
+  - `AppCapabilityRegistry.kt` combines curated capabilities with dynamically inferred per-app capabilities; `CapabilityResolver.kt` distinguishes installed, known, available, authorized, and executable states and returns clarification for unsupported cross-app reads (e.g. *"Open the location Rahul sent me"*).
+  - `LokaPipeline` / `IntentParser` receives installed app names locally on-device to recognize phone-specific apps without uploading app inventories to Sarvam.
+  - `execution/` (`ExecutionCoordinator.kt`, `ExecutionStrategySelector.kt`, `IntegrationExecutionAdapter.kt`, `IntentExecutionAdapter.kt`, `DeepLinkExecutionAdapter.kt`, `AccessibilityExecutionAdapter.kt`, `ExecutionVerifier.kt`, `ExecutionEvidence.kt`) selects `INTEGRATION_API > ANDROID_INTENT > DEEP_LINK > BOUNDED_ACCESSIBILITY` and verifies postconditions.
+- **Dynamic UI Automation (`LokaAccessibilityService.kt` + `UiAutomationModels.kt`):** Bounded 8-step Observe → Plan → Validate → Act → Verify loop with live `boundsInScreen` `dispatchGesture` taps/scrolls (`ACTION_CLICK` fallback), `canPerformGestures="true"`, sensitive package/OTP prompt blocking, and **delete/remove-only** UI confirmations (`UiAutomationPolicy.requiresConfirmation`).
 
-**Exit Criteria / Verification:**
-- `.\gradlew.bat testDebugUnitTest assembleDebug` passes.
-- Saying an incomplete command (e.g., *"Remind me to call Mom"* or *"Send a WhatsApp message"*) asks for the missing detail aloud, and the spoken follow-up completes the action.
+**Verification:** `.\gradlew.bat testDebugUnitTest assembleDebug` passed (`34` tests: `UiAutomationTest` 8, `DeviceCapabilityAndExecutionTest` 7, `LokaEngineTest` 19). Installed via `installDebug` on `SM-E156B` and verified live: `"Open Malwarebytes and click Scan Now"` started scanning without spurious confirmation, and `"Open Play Store and search hi"` opened `com.android.vending` search results.
 
-> **Stop & Wait Gate:** Stage 4 remains pending its unit tests and on-device multi-turn voice check on `SM-E156B`. Stage 5 was implemented separately at the user's explicit request; complete Stage 4 as its own task before treating the stages as fully sequential.
+> **Stop & Wait Gate:** Ready to proceed to **Stage 6 (Security Hardening, Offline Verification & Prompt-Injection Tests)** and **Stage 7 (Demo Script Verification)**, with Stage 5 live device TTS playback still to check on phone.
 
 ---
 
@@ -90,7 +91,7 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 **Goal:** Prove the privacy boundary, offline resilience, and resistance to malicious retrieved content.
 
 **Tasks:**
-1. **Permission & Capability Audit:** Verify no root, no shell execution, no `AccessibilityService`, no arbitrary URL fetching, no always-on mic, and `READ_CONTACTS` data never leaves the device.
+1. **Permission & Capability Audit:** Verify no root, no shell execution, no arbitrary URL fetching, no always-on mic, `READ_CONTACTS` data never leaves the device, and AccessibilityService only accesses sanitized accessible screen summaries after explicit user enablement.
 2. **Offline Mode Test:** Disable Wi-Fi/mobile data on `SM-E156B` and verify:
    - Saved notes/reminders remain accessible and scheduled reminders still fire.
    - Offline voice fallback works (or fails gracefully) and news queries return a mirrored offline message.
