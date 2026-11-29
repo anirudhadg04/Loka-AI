@@ -1,6 +1,6 @@
-# LOKA Lite — Stage-Gated Implementation Plan
+# Loka AI — Stage-Gated Implementation Plan
 
-This document tracks the 3-day **LOKA Lite** build and reflects the exact state of the codebase.
+This document tracks the 3-day **Loka AI** build and reflects the exact state of the codebase.
 
 ### How to Use This Plan
 Prompt your AI coding assistant one stage at a time:

@@ -24,6 +24,8 @@ data class AssistantReplyCopy(
     val chatOffline: String,
     val chatUnavailable: String,
     val deleteCancelled: String,
+    val deleteCompleted: String,
+    val deleteNotFound: String,
     val clarificationCancelled: String
 )
 
@@ -53,6 +55,8 @@ object AssistantReplyStrings {
             chatOffline = "Chat memory needs an internet connection and a Sarvam API key.",
             chatUnavailable = "Sorry, I couldn't reach the chat service right now.",
             deleteCancelled = "Okay, nothing was deleted.",
+            deleteCompleted = "Deleted {count} {item}.",
+            deleteNotFound = "No matching {item} found to delete.",
             clarificationCancelled = "Okay, cancelled that request."
         )
         AssistantLanguage.HINDI -> AssistantReplyCopy(
@@ -79,6 +83,8 @@ object AssistantReplyStrings {
             chatOffline = "चैट मेमोरी के लिए इंटरनेट कनेक्शन और Sarvam API key चाहिए।",
             chatUnavailable = "माफ़ कीजिए, अभी चैट सेवा से संपर्क नहीं हो पाया।",
             deleteCancelled = "ठीक है, कुछ भी नहीं मिटाया गया।",
+            deleteCompleted = "{count} {item} हटा दिए।",
+            deleteNotFound = "मिटाने के लिए कोई मेल खाता {item} नहीं मिला।",
             clarificationCancelled = "ठीक है, अनुरोध रद्द कर दिया।"
         )
         AssistantLanguage.BENGALI -> AssistantReplyCopy(
@@ -105,6 +111,8 @@ object AssistantReplyStrings {
             chatOffline = "চ্যাট মেমরির জন্য ইন্টারনেট সংযোগ এবং Sarvam API key দরকার।",
             chatUnavailable = "দুঃখিত, এখন চ্যাট পরিষেবায় সংযোগ করা যায়নি।",
             deleteCancelled = "ঠিক আছে, কিছুই মুছে ফেলা হয়নি।",
+            deleteCompleted = "{count}টি {item} মুছে দেওয়া হয়েছে।",
+            deleteNotFound = "মুছে ফেলার জন্য মিলে যায় এমন {item} পাওয়া যায়নি।",
             clarificationCancelled = "ঠিক আছে, অনুরোধটি বাতিল করা হয়েছে।"
         )
         AssistantLanguage.GUJARATI -> AssistantReplyCopy(
@@ -131,6 +139,8 @@ object AssistantReplyStrings {
             chatOffline = "ચેટ મેમરી માટે ઇન્ટરનેટ અને Sarvam API key જરૂરી છે.",
             chatUnavailable = "માફ કરશો, અત્યારે ચેટ સેવા સાથે જોડાઈ શક્યો નથી.",
             deleteCancelled = "ઠીક છે, કંઈ કાઢ્યું નથી.",
+            deleteCompleted = "{count} {item} કાઢી નાખ્યા.",
+            deleteNotFound = "કાઢી નાખવા માટે મેળ ખાતી કોઈ {item} મળી નથી.",
             clarificationCancelled = "ઠીક છે, વિનંતી રદ કરી."
         )
         AssistantLanguage.KANNADA -> AssistantReplyCopy(
@@ -157,6 +167,8 @@ object AssistantReplyStrings {
             chatOffline = "ಚಾಟ್ ಮೆಮೊರಿಗೆ ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕ ಮತ್ತು Sarvam API key ಬೇಕು.",
             chatUnavailable = "ಕ್ಷಮಿಸಿ, ಈಗ ಚಾಟ್ ಸೇವೆಯನ್ನು ಸಂಪರ್ಕಿಸಲು ಆಗಲಿಲ್ಲ.",
             deleteCancelled = "ಸರಿ, ಯಾವುದನ್ನೂ ಅಳಿಸಿಲ್ಲ.",
+            deleteCompleted = "{count} {item} ಅಳಿಸಲಾಗಿದೆ.",
+            deleteNotFound = "ಅಳಿಸಲು ಹೊಂದುವ {item} ಸಿಗಲಿಲ್ಲ.",
             clarificationCancelled = "ಸರಿ, ವಿನಂತಿಯನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ."
         )
         AssistantLanguage.MALAYALAM -> AssistantReplyCopy(
@@ -183,6 +195,8 @@ object AssistantReplyStrings {
             chatOffline = "ചാറ്റ് മെമ്മറിക്ക് ഇന്റർനെറ്റും Sarvam API key-യും ആവശ്യമാണ്.",
             chatUnavailable = "ക്ഷമിക്കണം, ഇപ്പോൾ ചാറ്റ് സേവനവുമായി ബന്ധപ്പെടാനായില്ല.",
             deleteCancelled = "ശരി, ഒന്നും ഇല്ലാതാക്കിയില്ല.",
+            deleteCompleted = "{count} {item} ഇല്ലാതാക്കി.",
+            deleteNotFound = "ഇല്ലാതാക്കാൻ പൊരുത്തപ്പെടുന്ന {item} കണ്ടെത്തിയില്ല.",
             clarificationCancelled = "ശരി, അഭ്യർത്ഥന റദ്ദാക്കി."
         )
         AssistantLanguage.MARATHI -> AssistantReplyCopy(
@@ -209,6 +223,8 @@ object AssistantReplyStrings {
             chatOffline = "चॅट मेमरीसाठी इंटरनेट आणि Sarvam API key आवश्यक आहे.",
             chatUnavailable = "क्षमस्व, आत्ता चॅट सेवेशी संपर्क होऊ शकला नाही.",
             deleteCancelled = "ठीक आहे, काहीही हटवले नाही.",
+            deleteCompleted = "{count} {item} हटवले.",
+            deleteNotFound = "हटवण्यासाठी जुळणारे {item} सापडले नाही.",
             clarificationCancelled = "ठीक आहे, विनंती रद्द केली."
         )
         AssistantLanguage.ODIA -> AssistantReplyCopy(
@@ -235,6 +251,8 @@ object AssistantReplyStrings {
             chatOffline = "ଚାଟ୍ ମେମୋରୀ ପାଇଁ ଇଣ୍ଟରନେଟ୍ ଓ Sarvam API key ଦରକାର।",
             chatUnavailable = "ଦୁଃଖିତ, ଏବେ ଚାଟ୍ ସେବା ସହିତ ଯୋଡ଼ିହେଲା ନାହିଁ।",
             deleteCancelled = "ଠିକ୍ ଅଛି, କିଛି ଡିଲିଟ୍ ହୋଇନାହିଁ।",
+            deleteCompleted = "{count}ଟି {item} ଡିଲିଟ୍ ହୋଇଛି।",
+            deleteNotFound = "ଡିଲିଟ୍ କରିବାକୁ ମେଳ ଥିବା {item} ମିଳିଲା ନାହିଁ।",
             clarificationCancelled = "ଠିକ୍ ଅଛି, ଅନୁରୋଧ ବାତିଲ୍ ହେଲା।"
         )
         AssistantLanguage.PUNJABI -> AssistantReplyCopy(
@@ -261,6 +279,8 @@ object AssistantReplyStrings {
             chatOffline = "ਚੈਟ ਮੈਮੋਰੀ ਲਈ ਇੰਟਰਨੈੱਟ ਅਤੇ Sarvam API key ਚਾਹੀਦੀ ਹੈ।",
             chatUnavailable = "ਮਾਫ਼ ਕਰਨਾ, ਹੁਣੇ ਚੈਟ ਸੇਵਾ ਨਾਲ ਜੁੜ ਨਹੀਂ ਸਕਿਆ।",
             deleteCancelled = "ਠੀਕ ਹੈ, ਕੁਝ ਵੀ ਨਹੀਂ ਮਿਟਾਇਆ।",
+            deleteCompleted = "{count} {item} ਮਿਟਾ ਦਿੱਤੇ।",
+            deleteNotFound = "ਮਿਟਾਉਣ ਲਈ ਕੋਈ ਮੇਲ ਖਾਂਦੇ {item} ਨਹੀਂ ਮਿਲੇ।",
             clarificationCancelled = "ਠੀਕ ਹੈ, ਬੇਨਤੀ ਰੱਦ ਕਰ ਦਿੱਤੀ।"
         )
         AssistantLanguage.TAMIL -> AssistantReplyCopy(
@@ -287,6 +307,8 @@ object AssistantReplyStrings {
             chatOffline = "அரட்டை நினைவகத்திற்கு இணையமும் Sarvam API key-யும் தேவை.",
             chatUnavailable = "மன்னிக்கவும், இப்போது அரட்டை சேவையை அணுக முடியவில்லை.",
             deleteCancelled = "சரி, எதுவும் நீக்கப்படவில்லை.",
+            deleteCompleted = "{count} {item} நீக்கப்பட்டன.",
+            deleteNotFound = "நீக்குவதற்கு பொருத்தமான {item} எதுவும் இல்லை.",
             clarificationCancelled = "சரி, கோரிக்கை ரத்து செய்யப்பட்டது."
         )
         AssistantLanguage.TELUGU -> AssistantReplyCopy(
@@ -313,6 +335,8 @@ object AssistantReplyStrings {
             chatOffline = "చాట్ మెమరీకి ఇంటర్నెట్ మరియు Sarvam API key అవసరం.",
             chatUnavailable = "క్షమించండి, ఇప్పుడు చాట్ సేవను చేరుకోలేకపోయాను.",
             deleteCancelled = "సరే, ఏదీ తొలగించలేదు.",
+            deleteCompleted = "{count} {item} తొలగించబడ్డాయి.",
+            deleteNotFound = "తొలగించడానికి సరిపోలే {item} దొరకలేదు.",
             clarificationCancelled = "సరే, అభ్యర్థన రద్దు చేయబడింది."
         )
     }

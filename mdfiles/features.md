@@ -1,4 +1,4 @@
-# LOKA Lite — Features
+# Loka AI — Features
 
 **Theme:** Everyday Access — *100% voice-first smartphone interface for older adults and users with motor impairments*
 

@@ -25,7 +25,7 @@ object NewsImageLoader {
                 readTimeout = 5_000
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "image/*")
-                setRequestProperty("User-Agent", "LOKA-Lite/1.0")
+                setRequestProperty("User-Agent", "Loka-AI/1.0")
             } }.getOrNull() ?: return null
             try {
                 val status = connection.responseCode

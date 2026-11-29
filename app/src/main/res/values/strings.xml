@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">With your permission, LOKA Lite reads a limited set of visible app labels and accessible control states to navigate other apps for your spoken goal. It excludes password fields and blocks sensitive banking, payment, credential, permission, and installer screens. Sanitized screen labels may be sent to Sarvam to choose the next step.</string>
+    <string name="app_name">Loka AI</string>
+    <string name="accessibility_service_label">Loka AI Accessibility Agent</string>
+    <string name="accessibility_service_description">With your permission, Loka AI reads a limited set of visible app labels and accessible control states to navigate other apps for your spoken goal. It excludes password fields and blocks sensitive banking, payment, credential, permission, and installer screens. Sanitized screen labels may be sent to Sarvam to choose the next step.</string>
 </resources>

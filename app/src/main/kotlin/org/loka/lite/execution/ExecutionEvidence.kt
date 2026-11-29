@@ -34,7 +34,8 @@ data class ExecutionResult(
     val message: String,
     val methodUsed: ExecutionMethod? = null,
     val resolution: CapabilityResolution? = null,
-    val evidence: ExecutionEvidence? = null
+    val evidence: ExecutionEvidence? = null,
+    val affectedItemCount: Int? = null
 ) {
     val isSuccessful: Boolean
         get() = status == ExecutionOutcomeStatus.SUCCESS || status == ExecutionOutcomeStatus.NEEDS_USER_ACTION

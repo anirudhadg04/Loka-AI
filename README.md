@@ -1,4 +1,4 @@
-# LOKA Lite
+# Loka AI
 
 **A privacy-conscious, multilingual voice interface for operating everyday smartphone functions.**
 
@@ -9,10 +9,10 @@ Submitted for **Scaler × Wispr Flow Hackathon (Round 2: November 27–29, 2026)
 
 ## Overview
 
-Most smartphone interfaces require users to navigate nested menus, small buttons, and rigid application workflows. **LOKA Lite** is an **alternative, 100% voice-first interface to the smartphone**. Users speak naturally in **English**, **Hinglish**, **Kannada-English**, or a mix, and LOKA executes authorized device operations. Tap the greeting to choose a supported assistant language; English is selected by default.
+Most smartphone interfaces require users to navigate nested menus, small buttons, and rigid application workflows. **Loka AI** is an **alternative, 100% voice-first interface to the smartphone**. Users speak naturally in **English**, **Hinglish**, **Kannada-English**, or a mix, and LOKA executes authorized device operations. Tap the greeting to choose a supported assistant language; English is selected by default.
 
 ### Key Differentiator: Natural Code-Mixed Mirroring
-LOKA Lite detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_ENGLISH`) and can use a saved language preference for assistant replies. The picker only offers languages supported across the configured Sarvam speech, chat, and voice APIs: English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu.
+Loka AI detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_ENGLISH`) and can use a saved language preference for assistant replies. The picker only offers languages supported across the configured Sarvam speech, chat, and voice APIs: English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu.
 
 ---
 

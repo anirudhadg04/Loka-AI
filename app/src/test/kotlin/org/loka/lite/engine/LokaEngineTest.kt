@@ -332,11 +332,11 @@ class LokaEngineTest {
         }
         val router = DynamicNluRouter(pipeline, failingClient) { fixedNow }
 
-        val offline = router.process("What is today's date?", isOnline = false)
+        val offline = router.process("Who invented the telescope?", isOnline = false)
         assertTrue(offline.intent is LokaIntent.Unknown)
         assertEquals(0, calls)
 
-        val failedRequest = router.process("What is today's date?", isOnline = true)
+        val failedRequest = router.process("Who invented the telescope?", isOnline = true)
         assertTrue(failedRequest.intent is LokaIntent.Unknown)
         assertEquals(1, calls)
 
@@ -644,4 +644,22 @@ class LokaEngineTest {
             .put("query", query))
         .put("reply", reply)
         .toString()
+
+    @Test
+    fun dateTimeQuestionParserHandlesTimeDateAndRelativeOffsets() {
+        val timeRes = pipeline.process("time").intent as LokaIntent.DirectAnswer
+        assertTrue(timeRes.reply.contains("2:00 PM"))
+
+        val dateRes = pipeline.process("What is today's date?").intent as LokaIntent.DirectAnswer
+        assertTrue(dateRes.reply.contains("November 27, 2026"))
+
+        val twoDays = pipeline.process("2 days from now").intent as LokaIntent.DirectAnswer
+        assertTrue(twoDays.reply.contains("November 29, 2026"))
+
+        val fourHours = pipeline.process("in 4 hours").intent as LokaIntent.DirectAnswer
+        assertTrue(fourHours.reply.contains("6:00 PM"))
+
+        val threeWeeksAgo = pipeline.process("3 weeks ago").intent as LokaIntent.DirectAnswer
+        assertTrue(threeWeeksAgo.reply.contains("November 6, 2026"))
+    }
 }
