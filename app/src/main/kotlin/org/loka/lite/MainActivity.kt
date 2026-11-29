@@ -145,18 +145,34 @@ class MainActivity : Activity() {
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
     private var appliedAssistantLanguage: AssistantLanguage? = null
-    private val sarvamClient: SarvamNluClient? = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let { key ->
-        SarvamNluClient(
-            apiKey = key,
-            backupApiKey = BuildConfig.SARVAM_BACKUP_API_KEY,
-            preferredLanguageCode = { selectedAssistantLanguage.code }
-        )
-    }
-    private val nluRouter = DynamicNluRouter(
+    private var cachedNluKeyPair: Pair<String, String>? = null
+    private var cachedNluClient: SarvamNluClient? = null
+    private val sarvamClient: SarvamNluClient?
+        get() {
+            val key = SarvamKeyStore.getApiKey(this)
+            if (key.isBlank()) {
+                cachedNluKeyPair = null
+                cachedNluClient = null
+                return null
+            }
+            val backup = SarvamKeyStore.getBackupApiKey(this)
+            val pair = key to backup
+            if (pair != cachedNluKeyPair) {
+                cachedNluKeyPair = pair
+                cachedNluClient = SarvamNluClient(
+                    apiKey = key,
+                    backupApiKey = backup,
+                    preferredLanguageCode = { selectedAssistantLanguage.code }
+                )
+            }
+            return cachedNluClient
+        }
+    private fun buildNluRouter(): DynamicNluRouter = DynamicNluRouter(
         remoteClient = sarvamClient,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
         assistantLanguageProvider = { selectedAssistantLanguage }
     )
+    private var nluRouter = buildNluRouter()
     private val nluExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
     private val newsImageExecutor = Executors.newFixedThreadPool(2)
@@ -170,6 +186,7 @@ class MainActivity : Activity() {
     private lateinit var statusDot: View
     private lateinit var brandTitle: TextView
     private lateinit var greetingText: TextView
+    private lateinit var apiKeyButton: TextView
     private lateinit var actionsTabButton: TextView
     private lateinit var chatTabButton: TextView
     private lateinit var actionsPane: ScrollView
@@ -403,6 +420,20 @@ class MainActivity : Activity() {
             marginEnd = dp(10)
         })
         topBar.addView(brandBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        apiKeyButton = TextView(this).apply {
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            gravity = Gravity.CENTER
+            minHeight = dp(36)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showApiKeyDialog() }
+        }
+        updateApiKeyButtonLabel()
+        topBar.addView(apiKeyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(8)
+        })
         updateLanguagePreferenceLabel()
         root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
@@ -963,6 +994,84 @@ class MainActivity : Activity() {
         if (::statusText.isInitialized) renderState()
         if (::responseActionsLayout.isInitialized) updateMessageActionRowLabels(responseActionsLayout)
         if (::chatMessagesLayout.isInitialized) renderChatMessages()
+    }
+
+    private fun updateApiKeyButtonLabel() {
+        if (!::apiKeyButton.isInitialized) return
+        val hasKey = SarvamKeyStore.getApiKey(this).isNotBlank()
+        apiKeyButton.text = if (hasKey) "Key ✓" else "API Key"
+        apiKeyButton.setTextColor(getColor(if (hasKey) R.color.loka_cyan else R.color.loka_muted))
+        apiKeyButton.background = roundedSurface(
+            getColor(if (hasKey) R.color.loka_surface_alt else R.color.loka_surface),
+            dp(16)
+        )
+        apiKeyButton.contentDescription = if (hasKey) {
+            "Sarvam API key configured. Tap to update or clear."
+        } else {
+            "Sarvam API key not set. Tap to add your key for online voice and chat."
+        }
+    }
+
+    private fun showApiKeyDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val helper = TextView(this).apply {
+            text = "Optional: add your own Sarvam AI key to enable online STT, NLU, TTS, and Chat. Stored only on this device."
+            textSize = 13f
+            setTextColor(getColor(R.color.loka_muted))
+        }
+        val primaryInput = EditText(this).apply {
+            hint = "SARVAM_API_KEY (e.g. sk_...)"
+            setText(SarvamKeyStore.getApiKey(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            setTextColor(getColor(R.color.loka_navy))
+            setHintTextColor(getColor(R.color.loka_muted))
+        }
+        val backupInput = EditText(this).apply {
+            hint = "Backup key (optional)"
+            setText(SarvamKeyStore.getBackupApiKey(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            setTextColor(getColor(R.color.loka_navy))
+            setHintTextColor(getColor(R.color.loka_muted))
+        }
+        container.addView(helper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
+        container.addView(primaryInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+        container.addView(backupInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Sarvam API Key")
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val primary = primaryInput.text.toString().trim()
+                val backup = backupInput.text.toString().trim()
+                if (primary.isEmpty()) {
+                    SarvamKeyStore.clearKeys(this)
+                    Toast.makeText(this, "API key cleared — using offline mode", Toast.LENGTH_SHORT).show()
+                } else {
+                    SarvamKeyStore.saveKeys(this, primary, backup)
+                    Toast.makeText(this, "Sarvam API key saved on device", Toast.LENGTH_SHORT).show()
+                }
+                nluRouter = buildNluRouter()
+                updateApiKeyButtonLabel()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                SarvamKeyStore.clearKeys(this)
+                nluRouter = buildNluRouter()
+                updateApiKeyButtonLabel()
+                Toast.makeText(this, "API key cleared — using offline mode", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        styleLokaDialog(dialog)
+        dialog.show()
     }
 
     private fun showLanguagePicker() {
@@ -3028,7 +3137,8 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (!isOnline || sarvamClient == null) {
+        val client = sarvamClient
+        if (!isOnline || client == null) {
             val offlineMsg = org.loka.lite.speech.AssistantReplyStrings
                 .forLanguage(selectedAssistantLanguage).chatOffline
             Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
@@ -3047,12 +3157,12 @@ class MainActivity : Activity() {
 
         nluExecutor.execute {
             val reply = try {
-                val rawReply = sarvamClient.chat(priorHistory, message, OffsetDateTime.now().toString())
+                val rawReply = client.chat(priorHistory, message, OffsetDateTime.now().toString())
                 val userDeliberatelyMixed = LanguageMixDetector.isDeliberatelyMixed(message)
                 val unexpectedNativeScript = !userDeliberatelyMixed &&
                     OfflineLanguageNormalizer.containsForeignNativeScript(rawReply, selectedAssistantLanguage)
                 if (unexpectedNativeScript) {
-                    sarvamClient.chat(
+                    client.chat(
                         priorHistory,
                         "$message (Reply strictly in ${selectedAssistantLanguage.displayName} using its native script.)",
                         OffsetDateTime.now().toString()
