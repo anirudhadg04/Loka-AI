@@ -1,0 +1,18 @@
+services:
+  loka-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      LOKA_DB_PATH: "/app/data/loka.db"
+      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
+      SARVAM_BACKUP_API_KEY: "${SARVAM_BACKUP_API_KEY:-}"
+    volumes:
+      - loka_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  loka_data:
