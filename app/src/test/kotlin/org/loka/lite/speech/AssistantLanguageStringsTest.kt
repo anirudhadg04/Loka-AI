@@ -2,6 +2,7 @@ package org.loka.lite.speech
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantLanguageStringsTest {
@@ -27,6 +28,28 @@ class AssistantLanguageStringsTest {
             assertFalse(copy.play.isBlank())
             assertFalse(copy.copy.isBlank())
             assertFalse(copy.copied.isBlank())
+        }
+    }
+
+    @Test
+    fun newsControlsAndTranslationStatusExistInEverySupportedLanguage() {
+        AssistantLanguage.values().forEach { language ->
+            val copy = UiStrings.forLanguage(language)
+            assertFalse(copy.viewAllStories.isBlank())
+            assertFalse(copy.moreNews.isBlank())
+            assertFalse(copy.latestStories.isBlank())
+            assertFalse(copy.storiesCount.isBlank())
+            assertFalse(copy.tapStoryToOpenSource.isBlank())
+            assertFalse(copy.newsTranslating.isBlank())
+            assertFalse(copy.newsTranslationUnavailable.isBlank())
+            assertFalse(copy.healthSafetyTitle.isBlank())
+            assertFalse(copy.medicalEmergencyResponse.isBlank())
+            assertFalse(copy.medicalAdviceUnavailable.isBlank())
+            assertFalse(copy.findNearbyHospitals.isBlank())
+            assertFalse(copy.mapsShowsPhotos.isBlank())
+            assertFalse(copy.mapsUnavailable.isBlank())
+            assertTrue(copy.viewAllStories.contains("{count}"))
+            assertTrue(copy.storiesCount.contains("{count}"))
         }
     }
 }

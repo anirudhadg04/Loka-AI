@@ -36,7 +36,8 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 - **Dynamic Device Actions (`LocalActionExecutor`):**
   - `OpenApp` across all installed `PackageManager` launcher apps with fuzzy/alias matching.
   - `SendWhatsAppMessage` via `READ_CONTACTS` + `wa.me` pre-fill (user taps Send).
-  - `OpenMaps` via `geo:0,0?q=...` for *"nearest ___"* queries.
+  - `OpenMaps` via `geo:0,0?q=...` for nearby care-provider and family-activity searches, preserving the user's requested category and qualifiers.
+  - The exact *"I want to play"* command bypasses remote NLU and opens the internal Snake game; the board supports swipe/directional controls and stores a personal best locally.
   - Compound multi-task execution via `IntentParser.parseAll`.
 - **Dynamic Online NLU (`SarvamNluClient`):** Stateless `sarvam-105b-conversations` call returning strictly validated JSON intents (`DirectAnswer`, `OpenMaps`, etc.) + mirrored replies, falling back to local `LokaPipeline` when offline or on error.
 - **Sarvam TTS (`SarvamTtsClient` + `VoiceResponder`):** Speaks replies aloud via `bulbul:v3` across Sarvam's supported Indian languages + English with Android `TextToSpeech` offline fallback.
@@ -107,11 +108,12 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 - Extracted the production Sarvam intent-request builder and STT metadata builder; tests assert the intent request contains one transcript and no chat/local-state fields, and the STT form contains only model, language, and mode metadata plus the audio file.
 - Added offline routing coverage for local notes/reminders, news intent handling, and the mirrored offline-news message. The router does not call remote NLU while offline.
 - `MainActivity` monitors the system's default network and treats it as online only while Android reports validated internet access. Network loss or recovery updates the visible mode immediately, and subsequent requests route through the matching online/offline path.
-- Local action replies and news wrappers follow the selected assistant language; deliberate Hinglish/Kannada-English input keeps its detected mix. Google News is requested in the selected Indian language edition when available. Publisher headlines and summaries remain unchanged and presentation-only; they are not sent to Sarvam.
+- Local action replies and news wrappers follow the selected assistant language; deliberate Hinglish/Kannada-English input keeps its detected mix. Google News is requested in the selected Indian language edition when available. Only public headline and summary text is sent to Sarvam for translation; source names, article URLs, and private data are excluded. Translation output is presentation-only.
 - Added hostile-feed tests for prompt-injection language and embedded script markup. Script contents are removed, and parsed story text remains presentation-only: the app summarizes/speaks it without passing it back through NLU or action routing.
 - Source audit found no root or shell/process-execution calls in app runtime Kotlin. Contacts are looked up locally only after the user requests WhatsApp and grants `READ_CONTACTS`; the phone is used to prepare a user-reviewed WhatsApp deep link, not sent to Sarvam. Accessibility automation is gated by Android's user-enabled `BIND_ACCESSIBILITY_SERVICE` and sends bounded, sanitized screen summaries only for an explicitly requested automation task.
 - Runtime API and news feed requests use fixed HTTPS endpoints. RSS image URLs are fetched only after HTTPS/public-host checks and with response-size limits; article links open only when the user taps a story. `AndroidControlPlannerClient` has no production call site.
 - `SARVAM_API_KEY` is embedded into `BuildConfig` and is recoverable from a built APK; `.env` only keeps it out of Git. The README and architecture docs warn against distributing a build containing a personal development key.
+- Added a local, deterministic health-safety gate before voice NLU and typed Chat. Recognized health questions receive a fixed clinician referral; recognized emergency phrases bypass model/action routing and show a fixed no-advice response with a user-tapped nearby-hospital Google Maps handoff. The gate is not diagnostic or comprehensive, and online voice audio still passes through STT before local transcript screening.
 
 **Automated verification:** `.\gradlew.bat :app:testDebugUnitTest` passed (55 tests); `.\gradlew.bat :app:assembleDebug` passed.
 

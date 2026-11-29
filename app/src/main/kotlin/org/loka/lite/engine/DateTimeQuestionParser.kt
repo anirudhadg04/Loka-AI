@@ -19,14 +19,17 @@ object DateTimeQuestionParser {
     private val offsetRegex = Regex(
         """(?i)(?:in\s+)?(\d+)\s+(minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s*(from\s+now|from\s+today|later|after|hence|ago|before|back)?"""
     )
+    private val offsetQuestionRegex = Regex(
+        """(?i)^\s*(?:(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:time|date|day)\s+(?:(?:is\s+it|will\s+it\s+be)\s+)?|what\s+(?:time|date|day)\s+(?:is\s+it|will\s+it\s+be)\s+)?(?:in\s+)?\d+\s+(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s*(?:from\s+now|from\s+today|later|after|hence|ago|before|back)?\s*[.!?]*$"""
+    )
     private val simpleTimeQueryRegex = Regex(
-        """(?i)^(?:what(?:'s|\s+is)\s+(?:the\s+)?)?(?:current\s+)?(?:time(?:\s+right\s+now|\s+now)?|kitne\s+baje(?:\s+hain)?|time\s+eshtu)\??$"""
+        """(?i)^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?)?(?:current\s+)?time(?:\s+(?:right\s+now|now))?|what\s+time\s+is\s+it(?:\s+now)?|tell\s+me\s+(?:the\s+)?time|kitne\s+baje(?:\s+hain)?|time\s+eshtu)\??$"""
     )
     private val simpleDateQueryRegex = Regex(
-        """(?i)^(?:what(?:'s|\s+is)\s+)?(?:today(?:'s)?\s+date|the\s+date(?:\s+today)?|date(?:\s+today)?|aaj\s+(?:kya\s+)?(?:tarikh|tareekh|date)\s*(?:hai)?|ivattu\s+(?:yaava\s+)?date)\??$"""
+        """(?i)^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?)?(?:today(?:'s)?\s+date|(?:current\s+)?date(?:\s+today)?)|the\s+date(?:\s+today)?|what\s+date\s+is\s+it|aaj\s+(?:kya\s+)?(?:tarikh|tareekh|date)\s*(?:hai)?|ivattu\s+(?:yaava\s+)?date)\??$"""
     )
     private val simpleDayQueryRegex = Regex(
-        """(?i)^(?:what\s+day\s+(?:is\s+it|of\s+the\s+week\s+is\s+it)(?:\s+today)?|today(?:'s)?\s+day|aaj\s+(?:kya|kaun\s*sa)\s+(?:din|vaar)\s*(?:hai)?|ivattu\s+(?:yaava\s+)?dina)\??$"""
+        """(?i)^(?:what\s+day\s+(?:is\s+it|is\s+today|of\s+the\s+week\s+is\s+it)(?:\s+today)?|today(?:'s)?\s+day|aaj\s+(?:kya|kaun\s*sa)\s+(?:din|vaar)\s*(?:hai)?|ivattu\s+(?:yaava\s+)?dina)\??$"""
     )
     private val namedRelativeDayRegex = Regex(
         """(?i)\b(day\s+after\s+tomorrow|day\s+before\s+yesterday|tomorrow|yesterday|parso|kal|naale|ninne)\b"""
@@ -54,14 +57,14 @@ object DateTimeQuestionParser {
             return LokaIntent.DirectAnswer(formatDateReply("Today is $dayName ($formatted).", formatted, mix))
         }
 
-        val offsetMatch = offsetRegex.find(trimmed)
+        val offsetMatch = if (offsetQuestionRegex.matches(trimmed)) offsetRegex.find(trimmed) else null
         if (offsetMatch != null) {
             val amount = offsetMatch.groupValues[1].toLongOrNull() ?: return null
             val unit = offsetMatch.groupValues[2].lowercase(Locale.ROOT)
             val dir = offsetMatch.groupValues[3].lowercase(Locale.ROOT)
             val isPast = dir in setOf("ago", "before", "back")
             val isFutureCue = dir in setOf("from now", "from today", "later", "after", "hence") ||
-                trimmed.lowercase(Locale.ROOT).startsWith("in ")
+                offsetMatch.value.startsWith("in ", ignoreCase = true)
             if (!isPast && !isFutureCue) return null
 
             val signed = if (isPast) -amount else amount
@@ -83,21 +86,20 @@ object DateTimeQuestionParser {
             return LokaIntent.DirectAnswer(reply)
         }
 
-        if (dateOrTimeContextRegex.containsMatchIn(trimmed)) {
-            val relMatch = namedRelativeDayRegex.find(trimmed)
-            if (relMatch != null) {
-                val token = relMatch.groupValues[1].lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
-                val deltaDays = when (token) {
-                    "day after tomorrow", "parso" -> 2L
-                    "day before yesterday" -> -2L
-                    "tomorrow", "naale" -> 1L
-                    "yesterday", "ninne" -> -1L
-                    "kal" -> if (trimmed.contains("tha", ignoreCase = true) || trimmed.contains("yesterday", ignoreCase = true)) -1L else 1L
-                    else -> 0L
-                }
-                val target = now.plusDays(deltaDays)
-                return LokaIntent.DirectAnswer("${target.format(dateFormat)}.")
+        val relativeDayMatch = namedRelativeDayRegex.find(trimmed)
+        if (dateOrTimeContextRegex.containsMatchIn(trimmed) && relativeDayMatch != null) {
+            val token = relativeDayMatch.groupValues[1].lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+            val deltaDays = when (token) {
+                "day after tomorrow", "parso" -> 2L
+                "day before yesterday" -> -2L
+                "tomorrow", "naale" -> 1L
+                "yesterday", "ninne" -> -1L
+                "kal" -> if (trimmed.contains("tha", ignoreCase = true) || trimmed.contains("yesterday", ignoreCase = true)) -1L else 1L
+                else -> 0L
             }
+            val target = now.plusDays(deltaDays)
+            val formatted = target.format(dateFormat)
+            return LokaIntent.DirectAnswer(formatRelativeDate(formatted, mix))
         }
         return null
     }
@@ -112,5 +114,11 @@ object DateTimeQuestionParser {
         LanguageMix.ENGLISH -> englishReply
         LanguageMix.HINGLISH -> "आज $dateStr है।"
         LanguageMix.KANNADA_ENGLISH -> "ಇವತ್ತು $dateStr."
+    }
+
+    private fun formatRelativeDate(dateStr: String, mix: LanguageMix): String = when (mix) {
+        LanguageMix.ENGLISH -> "$dateStr."
+        LanguageMix.HINGLISH -> "तारीख $dateStr है।"
+        LanguageMix.KANNADA_ENGLISH -> "ದಿನಾಂಕ $dateStr."
     }
 }
