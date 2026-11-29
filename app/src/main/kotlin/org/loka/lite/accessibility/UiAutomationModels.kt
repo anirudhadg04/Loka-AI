@@ -3,7 +3,7 @@ package org.loka.lite.accessibility
 import java.security.MessageDigest
 import java.util.Locale
 
-enum class UiActionType { CLICK, TYPE, SCROLL_DOWN, SCROLL_UP, BACK, NONE }
+enum class UiActionType { CLICK, LONG_PRESS, TYPE, SCROLL_DOWN, SCROLL_UP, BACK, HOME, WAIT, NONE }
 enum class UiPlanStatus { CONTINUE, DONE, ASK_CONFIRMATION, STUCK }
 
 data class ScreenBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -135,7 +135,9 @@ object UiAutomationPolicy {
 
     /** Leaves external communication and submission controls for the user to press. */
     fun isUserFinalAction(goal: String, plan: UiStepPlan, node: UiNodeSummary?): Boolean {
-        if (plan.actionType != UiActionType.CLICK || node == null || !node.enabled) return false
+        if ((plan.actionType != UiActionType.CLICK && plan.actionType != UiActionType.LONG_PRESS) ||
+            node == null || !node.enabled
+        ) return false
         val controlLabel = listOfNotNull(node.text, node.resourceId, node.hint, node.parentText).joinToString(" ")
         if (finalUserAction.containsMatchIn(controlLabel)) return true
         return explicitSendGoal.containsMatchIn(goal) && finalUserAction.containsMatchIn(plan.reason)
@@ -152,7 +154,10 @@ object UiAutomationPolicy {
         if (snapshot.packageName.isBlank()) return "No foreground application is available."
         if (isSensitiveScreen(snapshot)) return "This screen is restricted for safety."
         if (plan.actionType == UiActionType.NONE) return "The planner did not choose an executable action."
-        if (plan.actionType == UiActionType.BACK) return null
+        if (plan.actionType == UiActionType.BACK ||
+            plan.actionType == UiActionType.HOME ||
+            plan.actionType == UiActionType.WAIT
+        ) return null
         val node = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
             ?: return "The selected control is not present in the current screen snapshot."
         if (node.password) return "Password fields cannot be automated."
@@ -167,7 +172,7 @@ object UiAutomationPolicy {
                     "Sensitive fields cannot be automated."
                 else -> null
             }
-            UiActionType.CLICK -> when {
+            UiActionType.CLICK, UiActionType.LONG_PRESS -> when {
                 isUserFinalAction(goal, plan, node) -> "The final send or submit control must be pressed by the user."
                 !node.clickable && node.bounds == null -> "The selected control cannot be clicked."
                 isPromptInjectionText(node) -> "Suspicious control text cannot be automated."
@@ -175,7 +180,7 @@ object UiAutomationPolicy {
             }
             UiActionType.SCROLL_DOWN, UiActionType.SCROLL_UP ->
                 if (node.scrollable) null else "The selected control is not scrollable."
-            UiActionType.BACK -> null
+            UiActionType.BACK, UiActionType.HOME, UiActionType.WAIT -> null
             UiActionType.NONE -> "The planner did not choose an executable action."
         }
     }
