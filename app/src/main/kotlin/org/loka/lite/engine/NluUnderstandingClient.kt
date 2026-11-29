@@ -73,8 +73,20 @@ class DynamicNluRouter(
     }
 
     /** On-device understanding when a pipeline is wired in; otherwise an explicit "unavailable" reply. */
-    private fun offlineResult(local: ParsedUtterance): ParsedUtterance =
-        if (localPipeline != null) local else understandingUnavailable(local)
+    private fun offlineResult(local: ParsedUtterance): ParsedUtterance = when {
+        localPipeline == null -> understandingUnavailable(local)
+        // Open-ended requests need the language model: say plainly that no key is set.
+        remoteClient == null && local.intents.all { it is LokaIntent.Unknown } -> apiKeyMissing(local)
+        else -> local
+    }
+
+    private fun apiKeyMissing(local: ParsedUtterance): ParsedUtterance {
+        val reply = org.loka.lite.speech.AssistantReplyStrings
+            .forLanguage(assistantLanguageProvider() ?: org.loka.lite.speech.AssistantLanguage.ENGLISH)
+            .apiKeyMissing
+        val intent = LokaIntent.Unknown(reply)
+        return local.copy(intent = intent, intents = listOf(intent), formattedResponse = reply, assistantReply = null)
+    }
 
     private fun understandingUnavailable(local: ParsedUtterance): ParsedUtterance {
         val reply = org.loka.lite.speech.AssistantReplyStrings

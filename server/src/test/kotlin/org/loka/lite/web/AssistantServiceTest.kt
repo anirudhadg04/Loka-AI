@@ -122,6 +122,43 @@ class AssistantServiceTest {
     }
 
     @Test
+    fun englishKeyMessageMatchesTheRequiredWording() {
+        assertEquals("API key not configured. Please add your key to enable this feature.", AssistantService.API_KEY_MISSING)
+    }
+
+    @Test
+    fun openEndedQuestionWithoutKeySaysTheKeyIsNotSet() {
+        val result = command("Who invented the telescope?")
+        assertEquals(AssistantService.API_KEY_MISSING, result.getString("reply"))
+    }
+
+    @Test
+    fun localActionsDoNotShowTheKeyMessage() {
+        assertFalse(command("Remember buy eggs").getString("reply").contains("API key"))
+        assertFalse(command("What time is it?").getString("reply").contains("API key"))
+    }
+
+    @Test
+    fun nonEnglishNewsWithoutKeyExplainsMissingTranslationKey() {
+        val result = service.handleCommand(CommandRequest("Bengaluru news", AssistantLanguage.HINDI, zone))
+        val hindiKeyMessage = org.loka.lite.speech.AssistantReplyStrings.forLanguage(AssistantLanguage.HINDI).apiKeyMissing
+        assertEquals(hindiKeyMessage, result.getJSONObject("news").getString("note"))
+        assertTrue(result.getString("reply").endsWith(hindiKeyMessage))
+    }
+
+    @Test
+    fun englishNewsWithoutKeyHasNoTranslationNotice() {
+        val result = command("What's happening in Bengaluru today?")
+        assertFalse(result.getJSONObject("news").has("note"))
+    }
+
+    @Test
+    fun chatKeyMessageIsLocalized() {
+        val result = service.handleChat(ChatRequest("नमस्ते", emptyList(), AssistantLanguage.TAMIL, zone))
+        assertEquals(org.loka.lite.speech.AssistantReplyStrings.forLanguage(AssistantLanguage.TAMIL).apiKeyMissing, result.getString("reply"))
+    }
+
+    @Test
     fun uiCopyComesFromTheAppStrings() {
         val copy = service.uiCopy(AssistantLanguage.HINDI).getJSONObject("ui")
         assertEquals(org.loka.lite.speech.UiStrings.forLanguage(AssistantLanguage.HINDI).greeting, copy.getString("greeting"))
