@@ -1,6 +1,7 @@
 package org.loka.lite.speech
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AssistantLanguageStringsTest {
@@ -17,5 +18,15 @@ class AssistantLanguageStringsTest {
         assertEquals("ਸਤ ਸ੍ਰੀ ਅਕਾਲ!", UiStrings.forLanguage(AssistantLanguage.PUNJABI).greeting)
         assertEquals("வணக்கம்!", UiStrings.forLanguage(AssistantLanguage.TAMIL).greeting)
         assertEquals("నమస్కారం!", UiStrings.forLanguage(AssistantLanguage.TELUGU).greeting)
+    }
+
+    @Test
+    fun playbackAndCopyLabelsExistForEverySupportedLanguage() {
+        AssistantLanguage.values().forEach { language ->
+            val copy = UiStrings.forLanguage(language)
+            assertFalse(copy.play.isBlank())
+            assertFalse(copy.copy.isBlank())
+            assertFalse(copy.copied.isBlank())
+        }
     }
 }
