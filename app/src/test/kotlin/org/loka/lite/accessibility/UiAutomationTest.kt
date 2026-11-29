@@ -3,7 +3,7 @@ package org.loka.lite.accessibility
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import org.loka.lite.nlu.SarvamNluClient
+import org.loka.lite.nlu.GeminiNluClient
 
 class UiAutomationTest {
     private val toggle = UiNodeSummary(
@@ -18,6 +18,103 @@ class UiAutomationTest {
         checked = true
     )
     private val snapshot = ScreenSnapshot("com.example.settings", listOf(toggle))
+
+    @Test
+    fun pageSearchOutranksBrowserAddressBarForSearchInsideCurrentSite() {
+        val address = UiNodeSummary(
+            id = 1, text = "Search or type web address", role = "EditText", clickable = true,
+            editable = true, scrollable = false, resourceId = "url_bar", bounds = ScreenBounds(0, 1700, 1000, 1800)
+        )
+        val siteSearch = UiNodeSummary(
+            id = 2, text = "Search", role = "EditText", clickable = true,
+            editable = true, scrollable = false, resourceId = "search_input", inWebView = true,
+            hierarchyPath = "WebView WebView > SearchForm", bounds = ScreenBounds(700, 100, 950, 160)
+        )
+        val screen = ScreenSnapshot("com.android.chrome", listOf(address, siteSearch))
+        val plannerChoice = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.TYPE, 1, "quantum mechanics", false, "", "")
+
+        val grounded = UiTargetGrounding.ground(plannerChoice, "Open YouTube and search for quantum mechanics", screen)
+
+        assertEquals(UiActionType.TYPE, grounded.actionType)
+        assertEquals(2, grounded.nodeId)
+        assertEquals("quantum mechanics", grounded.inputText)
+    }
+
+    @Test
+    fun equalPageSearchCandidatesStopInsteadOfPickingTheFirst() {
+        val address = UiNodeSummary(
+            id = 1, text = "Address bar", role = "EditText", clickable = true,
+            editable = true, scrollable = false, resourceId = "address_bar"
+        )
+        fun pageSearch(id: Int) = UiNodeSummary(
+            id = id, text = "Search", role = "EditText", clickable = true,
+            editable = true, scrollable = false, inWebView = true
+        )
+        val screen = ScreenSnapshot("com.example.browser", listOf(address, pageSearch(2), pageSearch(3)))
+        val plannerChoice = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.TYPE, 1, "cats", false, "", "")
+
+        val grounded = UiTargetGrounding.ground(plannerChoice, "Search this page for cats", screen)
+
+        assertEquals(UiPlanStatus.STUCK, grounded.status)
+        assertEquals(UiActionType.NONE, grounded.actionType)
+    }
+
+    @Test
+    fun pageSearchIconWinsOverBrowserToolbarSearchWithTheSameLabel() {
+        val browserSearch = UiNodeSummary(
+            id = 1, text = "Search", role = "ImageButton", clickable = true,
+            editable = false, scrollable = false, resourceId = "browser_search",
+            hierarchyPath = "Browser Toolbar > Browser Search"
+        )
+        val youtubeSearchIcon = UiNodeSummary(
+            id = 2, text = "Search", role = "ImageButton", clickable = true,
+            editable = false, scrollable = false, resourceId = "search",
+            hierarchyPath = "YouTube Header > Search"
+        )
+        val screen = ScreenSnapshot("com.android.chrome", listOf(browserSearch, youtubeSearchIcon))
+        val plannerChoice = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.CLICK, 1, null, false, "", "")
+
+        val grounded = UiTargetGrounding.ground(plannerChoice, "Search YouTube for quantum mechanics", screen)
+
+        assertEquals(UiActionType.CLICK, grounded.actionType)
+        assertEquals(2, grounded.nodeId)
+    }
+
+    @Test
+    fun bottomBrowserSearchIsRecognizedByItsControlClusterWithoutToolbarLabels() {
+        fun button(id: Int, label: String, region: String) = UiNodeSummary(
+            id = id, text = label, role = "ImageButton", clickable = true,
+            editable = false, scrollable = false, region = region
+        )
+        val screen = ScreenSnapshot(
+            "com.android.chrome",
+            listOf(
+                button(1, "Search", "bottom"),
+                button(2, "Home", "bottom"),
+                button(3, "Bookmarks", "bottom"),
+                button(4, "Tabs", "bottom"),
+                button(5, "Menu", "bottom"),
+                button(6, "Search", "top")
+            )
+        )
+        val plannerChoice = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.CLICK, 1, null, false, "", "")
+
+        val grounded = UiTargetGrounding.ground(plannerChoice, "Search YouTube for quantum mechanics", screen)
+
+        assertEquals(UiActionType.CLICK, grounded.actionType)
+        assertEquals(6, grounded.nodeId)
+    }
+
+    @Test
+    fun groundingDoesNotRewriteOrdinaryBrowserNavigation() {
+        val address = UiNodeSummary(
+            id = 1, text = "Address bar", role = "EditText", clickable = true,
+            editable = true, scrollable = false, resourceId = "address_bar"
+        )
+        val screen = ScreenSnapshot("com.example.browser", listOf(address))
+        val plan = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.TYPE, 1, "youtube.com", false, "", "")
+        assertEquals(plan, UiTargetGrounding.ground(plan, "Visit youtube.com", screen))
+    }
 
     @Test
     fun verifiesToggleOnlyWhenVisibleStateMatchesGoal() {
@@ -88,23 +185,23 @@ class UiAutomationTest {
             .put("status", "CONTINUE").put("action", "CLICK").put("node_id", 99)
             .put("requires_confirmation", false).put("reason", "").put("reply", "")
         assertThrows(IllegalArgumentException::class.java) {
-            SarvamNluClient.parseUiStepPlan(missingNode.toString(), snapshot)
+            GeminiNluClient.parseUiStepPlan(missingNode.toString(), snapshot)
         }
 
         val noEvidence = JSONObject()
             .put("status", "DONE").put("action", "NONE").put("node_id", -1)
             .put("requires_confirmation", false).put("reason", "").put("reply", "")
         assertThrows(IllegalArgumentException::class.java) {
-            SarvamNluClient.parseUiStepPlan(noEvidence.toString(), snapshot)
+            GeminiNluClient.parseUiStepPlan(noEvidence.toString(), snapshot)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            SarvamNluClient.parseUiStepPlan("not json", snapshot)
+            GeminiNluClient.parseUiStepPlan("not json", snapshot)
         }
         val invalidConfirmationType = JSONObject()
             .put("status", "STUCK").put("action", "NONE").put("node_id", -1)
             .put("requires_confirmation", "false").put("reason", "").put("reply", "")
         assertThrows(IllegalArgumentException::class.java) {
-            SarvamNluClient.parseUiStepPlan(invalidConfirmationType.toString(), snapshot)
+            GeminiNluClient.parseUiStepPlan(invalidConfirmationType.toString(), snapshot)
         }
     }
 
@@ -123,5 +220,25 @@ class UiAutomationTest {
         val hiddenState = snapshot.copy(nodes = listOf(toggle.copy(checked = null, selected = null)))
         assertFalse(UiAutomationPolicy.goalVerified("enable dark mode", hiddenState, 4))
         assertFalse(UiAutomationPolicy.goalVerified("change my profile picture", snapshot, 4, "previous-screen"))
+    }
+
+    @Test
+    fun blocksBrowserToolbarSearchWhenWebPageIsOpenForInSiteGoal() {
+        val braveSearch = UiNodeSummary(
+            id = 1, text = "Search", role = "ImageButton", clickable = true,
+            editable = false, scrollable = false, resourceId = "search_accelerator", inWebView = false
+        )
+        val youtubeSearch = UiNodeSummary(
+            id = 2, text = "Search YouTube", role = "Button", clickable = true,
+            editable = false, scrollable = false, resourceId = null, inWebView = true
+        )
+        val screen = ScreenSnapshot("com.brave.browser", listOf(braveSearch, youtubeSearch))
+        val badPlan = UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.CLICK, 1, null, false, "", "")
+        assertEquals(
+            "A website is already open; use the in-page search control instead of the browser toolbar.",
+            UiAutomationPolicy.validateAction(badPlan, screen, "within youtube.com search hi")
+        )
+        val goodPlan = badPlan.copy(nodeId = 2)
+        assertNull(UiAutomationPolicy.validateAction(goodPlan, screen, "within youtube.com search hi"))
     }
 }

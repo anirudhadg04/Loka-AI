@@ -4,7 +4,7 @@ import org.loka.lite.accessibility.ScreenSnapshot
 import org.loka.lite.accessibility.UiStepPlan
 
 /**
- * Abstraction for UI navigation step planning (e.g., [SarvamNluClient] or an
+ * Abstraction for UI navigation step planning (e.g., [GeminiNluClient] or an
  * AndroidControl fine-tuned planner endpoint via [AndroidControlPlannerClient]).
  */
 interface UiPlannerClient {

@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.json.JSONObject
-import org.loka.lite.nlu.SarvamNluResponseParser
+import org.loka.lite.nlu.GeminiNluResponseParser
 import org.loka.lite.news.RestrictedNewsGateway
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -242,10 +242,12 @@ class LokaEngineTest {
             intent = "ANSWER",
             reply = "Ivattu November 27, 2026.")
         val completionJson = JSONObject()
-            .put("choices", org.json.JSONArray().put(
-                JSONObject().put("message", JSONObject().put("content", answerJson))
+            .put("candidates", org.json.JSONArray().put(
+                JSONObject().put("content", JSONObject().put("parts", org.json.JSONArray().put(
+                    JSONObject().put("text", answerJson)
+                )))
             )).toString()
-        val answer = SarvamNluResponseParser.parseCompletion(completionJson)
+        val answer = GeminiNluResponseParser.parseCompletion(completionJson)
         assertEquals(LanguageMix.KANNADA_ENGLISH, answer.languageMix)
         assertEquals(LokaIntent.DirectAnswer("Ivattu November 27, 2026."), answer.intent)
         assertEquals("Ivattu November 27, 2026.", answer.assistantReply)
@@ -257,7 +259,7 @@ class LokaEngineTest {
             reply = "Searching maps for nearby medical stores.")
         assertEquals(
             LokaIntent.OpenMaps("medical stores near me"),
-            SarvamNluResponseParser.parseContract(mapsJson, zoneId).intent
+            GeminiNluResponseParser.parseContract(mapsJson, zoneId).intent
         )
 
         val reminderJson = nluContract(
@@ -268,7 +270,7 @@ class LokaEngineTest {
             reply = "Theek hai, reminder set kar diya.")
         assertEquals(
             LokaIntent.CreateReminder("Call Mom", java.time.OffsetDateTime.parse("2099-05-06T19:00:00+05:30").toInstant().toEpochMilli()),
-            SarvamNluResponseParser.parseContract(reminderJson, zoneId).intent
+            GeminiNluResponseParser.parseContract(reminderJson, zoneId).intent
         )
 
         val whatsappJson = nluContract(
@@ -279,11 +281,11 @@ class LokaEngineTest {
             reply = "Amma ge message ready ide.")
         assertEquals(
             LokaIntent.SendWhatsAppMessage("Amma", "I will be late"),
-            SarvamNluResponseParser.parseContract(whatsappJson, zoneId).intent
+            GeminiNluResponseParser.parseContract(whatsappJson, zoneId).intent
         )
 
         val invalid = nluContract(language = "ENGLISH", intent = "RUN_SHELL", reply = "Done")
-        assertTrue(runCatching { SarvamNluResponseParser.parseContract(invalid, zoneId) }.isFailure)
+        assertTrue(runCatching { GeminiNluResponseParser.parseContract(invalid, zoneId) }.isFailure)
     }
 
     @Test
@@ -401,7 +403,7 @@ class LokaEngineTest {
             .put("reply", "Saving your note, opening WhatsApp, and confirming note deletion.")
             .toString()
 
-        val parsed = SarvamNluResponseParser.parseContract(multiJson, zoneId)
+        val parsed = GeminiNluResponseParser.parseContract(multiJson, zoneId)
         assertEquals(3, parsed.intents.size)
         assertEquals(LokaIntent.SaveNote("Buy milk"), parsed.intents[0])
         assertEquals(LokaIntent.OpenApp("WhatsApp"), parsed.intents[1])
@@ -462,7 +464,7 @@ class LokaEngineTest {
             .put("reply", "Searching YouTube for lo-fi beats and Google Play Store for WhatsApp.")
             .toString()
 
-        val parsed = SarvamNluResponseParser.parseContract(multiAppJson, zoneId)
+        val parsed = GeminiNluResponseParser.parseContract(multiAppJson, zoneId)
         assertEquals(2, parsed.intents.size)
         assertEquals(LokaIntent.SearchInApp("YouTube", "lo-fi beats"), parsed.intents[0])
         assertEquals(LokaIntent.SearchInApp("Google Play Store", "WhatsApp"), parsed.intents[1])
@@ -476,7 +478,7 @@ class LokaEngineTest {
             )
             .put("reply", "Opening Malwarebytes and clicking Scan Now.")
             .toString()
-        val uiParsed = SarvamNluResponseParser.parseContract(uiAutomateJson, zoneId)
+        val uiParsed = GeminiNluResponseParser.parseContract(uiAutomateJson, zoneId)
         assertEquals(LokaIntent.UiAutomate("Malwarebytes", "click Scan Now"), uiParsed.intent)
     }
 
@@ -511,7 +513,7 @@ class LokaEngineTest {
         assertEquals(LanguageMix.ENGLISH, LanguageMixDetector.detect("Open Play Store and search hi"))
 
         val rogueHindiClient = NluUnderstandingClient { _, _ ->
-            SarvamNluResponseParser.parseContract(
+            GeminiNluResponseParser.parseContract(
                 nluContract(
                     language = "HINGLISH",
                     intent = "ANSWER",
@@ -547,6 +549,27 @@ class LokaEngineTest {
         assertEquals(1, genericAppWorkflow.intents.size)
         assertTrue(genericAppWorkflow.intent is LokaIntent.UiAutomate)
         assertEquals("Spotify", (genericAppWorkflow.intent as LokaIntent.UiAutomate).appQuery)
+    }
+
+    @Test
+    fun twoBareAppDestinationsBecomeSeparateOrderedActions() {
+        val result = pipeline.process("Open YouTube and Gmail")
+        assertEquals(
+            listOf(LokaIntent.OpenApp("YouTube"), LokaIntent.OpenApp("Gmail")),
+            result.intents
+        )
+    }
+
+    @Test
+    fun explicitWebsiteVisitUsesGenericBrowserCapability() {
+        assertEquals(
+            LokaIntent.UiAutomate("browser", "navigate to youtube.com"),
+            pipeline.process("Visit youtube.com").intent
+        )
+        assertEquals(
+            LokaIntent.SearchInApp("Google", "youtube.com"),
+            pipeline.process("Search Google for youtube.com").intent
+        )
     }
 
     private fun emptySlots(): JSONObject = JSONObject()

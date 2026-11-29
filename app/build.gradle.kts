@@ -3,17 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val sarvamApiKey: String = run {
+val geminiApiKey: String = run {
     val envFile = rootProject.file(".env")
     val fromEnvFile = if (envFile.exists()) {
         envFile.readLines()
             .map { it.trim() }
-            .firstOrNull { it.startsWith("SARVAM_API_KEY=") }
+            .firstOrNull { it.startsWith("GEMINI_API_KEY=") }
             ?.substringAfter("=")
             ?.trim()
             .orEmpty()
     } else ""
-    fromEnvFile.ifEmpty { System.getenv("SARVAM_API_KEY").orEmpty() }
+    fromEnvFile.ifEmpty { System.getenv("GEMINI_API_KEY").orEmpty() }
 }
 
 android {
@@ -26,7 +26,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("String", "SARVAM_API_KEY", "\"$sarvamApiKey\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
         buildConfigField("String", "DISTRIBUTION_POLICY", "\"PRIVATE_DEV\"")
     }
 
