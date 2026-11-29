@@ -3,18 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val geminiApiKey: String = run {
-    val envFile = rootProject.file(".env")
+fun readEnvOrProperty(envFile: File, key: String): String {
     val fromEnvFile = if (envFile.exists()) {
         envFile.readLines()
             .map { it.trim() }
-            .firstOrNull { it.startsWith("GEMINI_API_KEY=") }
+            .firstOrNull { it.startsWith("$key=") }
             ?.substringAfter("=")
             ?.trim()
             .orEmpty()
     } else ""
-    fromEnvFile.ifEmpty { System.getenv("GEMINI_API_KEY").orEmpty() }
+    return fromEnvFile.ifEmpty { System.getenv(key).orEmpty() }
 }
+
+val envFile = rootProject.file(".env")
+val sarvamApiKey: String = readEnvOrProperty(envFile, "SARVAM_API_KEY")
+val sarvamBackupApiKey: String = readEnvOrProperty(envFile, "SARVAM_BACKUP_API_KEY")
 
 android {
     namespace = "org.loka.lite"
@@ -26,7 +29,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "SARVAM_API_KEY", "\"$sarvamApiKey\"")
+        buildConfigField("String", "SARVAM_BACKUP_API_KEY", "\"$sarvamBackupApiKey\"")
         buildConfigField("String", "DISTRIBUTION_POLICY", "\"PRIVATE_DEV\"")
     }
 

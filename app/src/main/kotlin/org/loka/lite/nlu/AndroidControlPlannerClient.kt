@@ -9,7 +9,7 @@ import java.net.URL
 
 /**
  * OpenAI-compatible client for a fine-tuned `android_control` UI planner endpoint.
- * Falls back safely to [fallbackPlanner] (e.g. [GeminiNluClient]) whenever no custom
+ * Falls back safely to [fallbackPlanner] (e.g. [SarvamNluClient]) whenever no custom
  * endpoint is configured or if the remote planner fails.
  */
 class AndroidControlPlannerClient(
@@ -31,7 +31,7 @@ class AndroidControlPlannerClient(
         }
 
         return try {
-            val payload = GeminiNluClient.buildUiPlannerPayload(
+            val payload = SarvamNluClient.buildUiPlannerPayload(
                 goal = goal,
                 snapshot = snapshot,
                 actionHistory = actionHistory,
@@ -58,7 +58,7 @@ class AndroidControlPlannerClient(
             }
             val content = JSONObject(body).getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content")
-            GeminiNluClient.parseUiStepPlan(content, snapshot)
+            SarvamNluClient.parseUiStepPlan(content, snapshot)
         } catch (error: Exception) {
             fallbackPlanner?.chooseNextUiStep(goal, snapshot, actionHistory, triedNodeIds)
                 ?: throw error
