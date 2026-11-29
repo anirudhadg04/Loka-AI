@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Loka AI — Android Voice Interface</title>
+  <title>Loka AI</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true"></div>
 
   <div class="device-stage">
-    <div class="phone-frame" role="application" aria-label="Loka AI Android App">
+    <div class="phone-frame" role="application" aria-label="Loka AI assistant">
       <!-- Android Status Bar -->
       <div class="android-statusbar">
         <span id="clockText">9:41</span>
@@ -24,13 +24,16 @@
 
       <!-- App Top Bar -->
       <header class="app-header">
-        <button id="langPickerBtn" class="greeting-pill" type="button" aria-label="Change assistant language">
-          <span class="globe" aria-hidden="true">🌐</span>
-          <span id="currentLangLabel">English</span>
-          <span class="chev" aria-hidden="true">▾</span>
-        </button>
-
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">L</span>
+          <span class="brand-copy"><strong>LOKA AI</strong><small>Voice-first personal assistant</small></span>
+        </div>
         <div class="header-right">
+          <button id="langPickerBtn" class="greeting-pill" type="button" aria-label="Change assistant language">
+            <span class="globe" aria-hidden="true">🌐</span>
+            <span id="currentLangLabel">English</span>
+            <span class="chev" aria-hidden="true">▾</span>
+          </button>
           <button id="ttsToggleBtn" class="icon-btn active" type="button" title="Toggle voice replies" aria-label="Toggle voice replies">
             🔊
           </button>
@@ -74,9 +77,10 @@
             </div>
             <p id="recognizedLine" class="recognized hidden"></p>
             <p id="replyText" class="reply-text">
-              Try saving a note, setting a reminder, checking live news, nearby Maps, or playing Snake.
+              Ask naturally. Loka can help with notes, reminders, questions, news, and browser tasks.
             </p>
             <div id="extraActions" class="extra-actions"></div>
+            <ol id="workflowSteps" class="workflow-steps hidden" aria-label="Browser task steps"></ol>
             <div id="newsContainer" class="news-list hidden"></div>
           </div>
 
