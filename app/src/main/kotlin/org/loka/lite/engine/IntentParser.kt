@@ -164,6 +164,8 @@ class IntentParser(
             return parseNote(trimmed, languageMix)
         }
 
+        DateTimeQuestionParser.parse(trimmed, now, zoneId, languageMix)?.let { return it }
+
         return LokaIntent.Unknown(ResponseFormatter.unknownFallback(languageMix))
     }
 

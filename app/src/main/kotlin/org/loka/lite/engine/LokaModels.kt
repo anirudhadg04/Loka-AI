@@ -7,7 +7,7 @@ enum class LanguageMix(val displayName: String) {
     KANNADA_ENGLISH("Kannada-English")
 }
 
-/** Constrained set of intents supported by LOKA Lite. */
+/** Constrained set of intents supported by Loka AI. */
 sealed class LokaIntent {
     data class CreateReminder(val title: String, val triggerAtMillis: Long) : LokaIntent()
     data class SaveNote(val content: String) : LokaIntent()

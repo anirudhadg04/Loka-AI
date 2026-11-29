@@ -1,5 +1,7 @@
 package org.loka.lite.accessibility
 
+import org.loka.lite.engine.ConfirmationReply
+import org.loka.lite.engine.ConfirmationReplyParser
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -236,15 +238,10 @@ object UiAutomationPolicy {
         .toSet()
 
     fun parseExplicitConfirmation(transcript: String): Boolean? {
-        val normalized = transcript.trim().lowercase(Locale.ROOT)
-            .replace(Regex("[.!?]"), "")
-            .replace(Regex("\\s+"), " ")
-        val yes = setOf("yes", "confirm", "proceed", "yes proceed", "confirm action", "haan", "ha", "ji", "houdu", "howdu", "sari", "हाँ", "हां", "जी", "ಹೌದು", "ಸರಿ")
-        val no = setOf("no", "cancel", "stop", "no cancel", "beda", "rehne do", "mat karo", "chhodo", "chodo", "illa", "नहीं", "नही", "ಬೇಡ", "ಇಲ್ಲ")
-        return when {
-            normalized in yes -> true
-            normalized in no -> false
-            else -> null
+        return when (ConfirmationReplyParser.parse(transcript)) {
+            ConfirmationReply.CONFIRM -> true
+            ConfirmationReply.CANCEL -> false
+            ConfirmationReply.UNKNOWN -> null
         }
     }
 

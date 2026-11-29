@@ -58,7 +58,9 @@ class UiAutomationTest {
     @Test
     fun confirmationParsingAcceptsOnlyUnambiguousShortReplies() {
         assertEquals(true, UiAutomationPolicy.parseExplicitConfirmation("confirm"))
+        assertEquals(true, UiAutomationPolicy.parseExplicitConfirmation("yes!"))
         assertEquals(false, UiAutomationPolicy.parseExplicitConfirmation("cancel"))
+        assertEquals(false, UiAutomationPolicy.parseExplicitConfirmation("no, thanks"))
         assertNull(UiAutomationPolicy.parseExplicitConfirmation("yes, maybe"))
         assertNull(UiAutomationPolicy.parseExplicitConfirmation("okay delete it"))
     }

@@ -13,7 +13,7 @@ enum class DistributionPolicy {
     }
 }
 
-/** Ordered capability execution mechanisms supported by LOKA Lite. */
+/** Ordered capability execution mechanisms supported by Loka AI. */
 enum class ExecutionMethod {
     INTEGRATION_API,
     ANDROID_INTENT,

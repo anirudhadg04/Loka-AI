@@ -1,6 +1,6 @@
-# LOKA Lite — Architecture
+# Loka AI — Architecture
 
-This document reflects the **current implemented architecture** of **LOKA Lite** (Android Kotlin, `minSdk 26`, `targetSdk 35`).
+This document reflects the **current implemented architecture** of **Loka AI** (Android Kotlin, `minSdk 26`, `targetSdk 35`).
 
 ---
 

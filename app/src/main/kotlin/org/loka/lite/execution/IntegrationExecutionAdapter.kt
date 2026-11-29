@@ -42,7 +42,8 @@ class IntegrationExecutionAdapter(
                 message = responseText,
                 methodUsed = ExecutionMethod.INTEGRATION_API,
                 resolution = resolution,
-                evidence = ExecutionEvidence("local_store", "Deleted $count matching note(s).")
+                evidence = ExecutionEvidence("local_store", "Deleted $count matching note(s)."),
+                affectedItemCount = count
             )
         }
         is LokaIntent.DeleteReminder -> {
@@ -52,7 +53,8 @@ class IntegrationExecutionAdapter(
                 message = responseText,
                 methodUsed = ExecutionMethod.INTEGRATION_API,
                 resolution = resolution,
-                evidence = ExecutionEvidence("local_store", "Deleted $count matching reminder(s).")
+                evidence = ExecutionEvidence("local_store", "Deleted $count matching reminder(s)."),
+                affectedItemCount = count
             )
         }
         else -> null

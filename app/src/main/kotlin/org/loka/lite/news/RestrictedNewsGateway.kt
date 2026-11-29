@@ -55,7 +55,7 @@ class RestrictedNewsGateway {
                     readTimeout = READ_TIMEOUT_MS
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
-                    setRequestProperty("User-Agent", "LOKA-Lite/1.0 RSS reader")
+                    setRequestProperty("User-Agent", "Loka-AI/1.0 RSS reader")
                 }
             } catch (_: Exception) {
                 return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.NETWORK)

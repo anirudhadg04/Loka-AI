@@ -308,6 +308,40 @@ class ResponseFormatter(
             }
         }
 
+        fun deleteConfirmed(
+            count: Int,
+            isReminder: Boolean,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String {
+            if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+                return deleteConfirmed(count, isReminder, mix)
+            }
+            val language = assistantLanguage
+            val item = when (language) {
+                AssistantLanguage.ENGLISH -> when {
+                    isReminder && count == 1 -> "reminder"
+                    isReminder -> "reminders"
+                    count == 1 -> "note"
+                    else -> "notes"
+                }
+                AssistantLanguage.HINDI -> if (isReminder) "रिमाइंडर" else "नोट"
+                AssistantLanguage.BENGALI -> if (isReminder) "রিমাইন্ডার" else "নোট"
+                AssistantLanguage.GUJARATI -> if (isReminder) "રિમાઇન્ડર" else "નોંધ"
+                AssistantLanguage.KANNADA -> if (isReminder) "ರಿಮೈಂಡರ್" else "ನೋಟ್"
+                AssistantLanguage.MALAYALAM -> if (isReminder) "റിമൈൻഡർ" else "കുറിപ്പ്"
+                AssistantLanguage.MARATHI -> if (isReminder) "रिमाइंडर" else "नोट"
+                AssistantLanguage.ODIA -> if (isReminder) "ରିମାଇଣ୍ଡର" else "ନୋଟ୍"
+                AssistantLanguage.PUNJABI -> if (isReminder) "ਰਿਮਾਈਂਡਰ" else "ਨੋਟ"
+                AssistantLanguage.TAMIL -> if (isReminder) "நினைவூட்டல்" else "குறிப்பு"
+                AssistantLanguage.TELUGU -> if (isReminder) "రిమైండర్" else "నోట్"
+            }
+            val copy = AssistantReplyStrings.forLanguage(language)
+            val template = if (count > 0) copy.deleteCompleted else copy.deleteNotFound
+            return renderReplyTemplate(template, "count" to count.toString(), "item" to item)
+        }
+
         fun deleteCancelled(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "Okay, nothing was deleted."
             LanguageMix.HINGLISH -> "ठीक है, कुछ भी delete नहीं किया।"
@@ -416,9 +450,9 @@ class ResponseFormatter(
         }
 
         fun uiAutomationConfirmation(mix: LanguageMix): String = when (mix) {
-            LanguageMix.ENGLISH -> "This step may change or send information. Return to LOKA and say only ‘confirm’ to continue, or ‘cancel’ to stop."
-            LanguageMix.HINGLISH -> "यह step जानकारी बदल या भेज सकता है। LOKA पर लौटकर जारी रखने के लिए ‘confirm’ या रोकने के लिए ‘cancel’ कहें।"
-            LanguageMix.KANNADA_ENGLISH -> "ಈ step ಮಾಹಿತಿ ಬದಲಾಯಿಸಬಹುದು ಅಥವಾ ಕಳುಹಿಸಬಹುದು. LOKA ಗೆ ಹಿಂದಿರುಗಿ ‘confirm’ ಅಥವಾ ‘cancel’ ಹೇಳಿ."
+            LanguageMix.ENGLISH -> "This step may change or send information. Return to LOKA and say ‘yes’ or ‘confirm’ to continue, or ‘no’ or ‘cancel’ to stop."
+            LanguageMix.HINGLISH -> "यह step जानकारी बदल या भेज सकता है। जारी रखने के लिए ‘हाँ’ या ‘confirm’, रोकने के लिए ‘नहीं’ या ‘cancel’ कहें।"
+            LanguageMix.KANNADA_ENGLISH -> "ಈ ಹಂತ ಮಾಹಿತಿ ಬದಲಾಯಿಸಬಹುದು ಅಥವಾ ಕಳುಹಿಸಬಹುದು. ಮುಂದುವರಿಸಲು ‘ಹೌದು’ ಅಥವಾ ‘confirm’, ನಿಲ್ಲಿಸಲು ‘ಬೇಡ’ ಅಥವಾ ‘cancel’ ಹೇಳಿ."
         }
 
         fun uiAutomationStarting(appName: String?, mix: LanguageMix): String = when (mix) {
@@ -428,9 +462,9 @@ class ResponseFormatter(
         }
 
         fun uiAutomationConfirmationClarification(mix: LanguageMix): String = when (mix) {
-            LanguageMix.ENGLISH -> "Please say only ‘confirm’ or ‘cancel’."
-            LanguageMix.HINGLISH -> "कृपया केवल ‘confirm’ या ‘cancel’ कहें।"
-            LanguageMix.KANNADA_ENGLISH -> "ದಯವಿಟ್ಟು ‘confirm’ ಅಥವಾ ‘cancel’ ಮಾತ್ರ ಹೇಳಿ."
+            LanguageMix.ENGLISH -> "Please say ‘yes’ or ‘confirm’ to continue, or ‘no’ or ‘cancel’ to stop."
+            LanguageMix.HINGLISH -> "जारी रखने के लिए ‘हाँ’ या ‘confirm’, रोकने के लिए ‘नहीं’ या ‘cancel’ कहें।"
+            LanguageMix.KANNADA_ENGLISH -> "ಮುಂದುವರಿಸಲು ‘ಹೌದು’ ಅಥವಾ ‘confirm’, ನಿಲ್ಲಿಸಲು ‘ಬೇಡ’ ಅಥವಾ ‘cancel’ ಹೇಳಿ."
         }
 
         fun uiAutomationVerified(goal: String, mix: LanguageMix): String = when (mix) {

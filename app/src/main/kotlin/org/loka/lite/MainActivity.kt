@@ -56,6 +56,8 @@ import org.loka.lite.actions.InAppSearchResult
 import org.loka.lite.actions.WhatsAppOpenResult
 import org.loka.lite.device.DeviceCapabilityManager
 import org.loka.lite.engine.ClarificationSession
+import org.loka.lite.engine.ConfirmationReply
+import org.loka.lite.engine.ConfirmationReplyParser
 import org.loka.lite.engine.DynamicNluRouter
 import org.loka.lite.engine.LanguageMix
 import org.loka.lite.engine.LanguageMixDetector
@@ -83,6 +85,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.cos
 import kotlin.math.sin
 
 class MainActivity : Activity() {
@@ -94,6 +97,8 @@ class MainActivity : Activity() {
         private const val CHAT_HISTORY_KEY = "chat_history_json"
         private const val CHAT_THREADS_KEY = "chat_threads_json"
         private const val ACTIVE_CHAT_ID_KEY = "active_chat_id"
+        private const val ACTION_PLAYBACK_KEY = "action-reply"
+        private const val CHAT_PLAYBACK_PREFIX = "chat:"
         private const val MAX_CHAT_MESSAGES = 30
         private const val UI_AUTOMATION_TIMEOUT_MS = 180_000L
         private const val UI_AUTOMATION_APP_WAIT_MS = 8_000L
@@ -111,9 +116,12 @@ class MainActivity : Activity() {
 
     private var recordingState = RecordingState.READY
     private var activeTab = WorkspaceTab.ACTIONS
+    private var isVoicePlaybackActive = false
+    private var activePlaybackKey: String? = null
     @Volatile private var isOnline = true
     private var isChatSending = false
     private val chatThreads = mutableListOf<ChatThread>()
+    private val chatPlaybackRows = mutableMapOf<String, MutableList<LinearLayout>>()
     private var activeChatId: String = ""
     private val recordingTimeoutHandler = Handler(Looper.getMainLooper())
     private val recordingLimitRunnable = Runnable {
@@ -169,14 +177,13 @@ class MainActivity : Activity() {
     private lateinit var chatTabButton: TextView
     private lateinit var actionsPane: ScrollView
     private lateinit var chatPane: LinearLayout
-    private lateinit var pushToTalkButton: ImageButton
+    private lateinit var pushToTalkButton: AnimatedVoiceButton
     private lateinit var micHaloView: View
     private lateinit var micCaptionText: TextView
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
     private lateinit var responseActionsLayout: LinearLayout
-    private lateinit var stopSpeechButton: ImageButton
     private lateinit var newsResultsLayout: LinearLayout
     private lateinit var notesButton: Button
     private lateinit var gatewayLogToggleButton: Button
@@ -255,6 +262,7 @@ class MainActivity : Activity() {
         )
         deviceCapabilityManager.refreshProfile()
         voiceResponder = VoiceResponder(applicationContext)
+        voiceResponder.onPlaybackStateChanged = ::handleSpeechPlaybackState
         window.statusBarColor = getColor(R.color.loka_background)
         window.navigationBarColor = getColor(R.color.loka_background)
         @Suppress("DEPRECATION")
@@ -322,6 +330,7 @@ class MainActivity : Activity() {
         recordingTimeoutHandler.removeCallbacks(recordingLimitRunnable)
         connectivityManager.unregisterNetworkCallback(connectivityCallback)
         speechToTextManager.destroy()
+        voiceResponder.onPlaybackStateChanged = null
         voiceResponder.destroy()
         nluExecutor.shutdownNow()
         newsExecutor.shutdownNow()
@@ -355,21 +364,27 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(14))
+            setPadding(dp(4), dp(4), dp(4), dp(12))
         }
         val brandBlock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val brandMark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_voice_waveform)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         brandTitle = TextView(this).apply {
-            text = "LOKA"
+            text = "LOKA AI"
             textSize = 22f
             letterSpacing = 0.08f
             setTextColor(getColor(R.color.loka_navy))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             isClickable = true
             isFocusable = true
-            contentDescription = "LOKA. Choose assistant language."
+            contentDescription = "Loka AI. Choose assistant language."
             setOnClickListener { showLanguagePicker() }
         }
         brandBlock.addView(brandTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -378,9 +393,14 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_muted))
         }
         brandBlock.addView(greetingText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        topBar.addView(brandMark, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            marginEnd = dp(10)
+        })
         topBar.addView(brandBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         updateLanguagePreferenceLabel()
-        root.addView(topBar, matchWidthWrap())
+        root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
 
         // Sleek glass segmented control: Actions (stateless) vs Chat (memory)
         val segmentBar = LinearLayout(this).apply {
@@ -415,36 +435,44 @@ class MainActivity : Activity() {
         segmentBar.addView(actionsTabButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         segmentBar.addView(chatTabButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(segmentBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(18)
+            bottomMargin = dp(12)
         })
 
-        // 1) Actions Pane (stateless, uncramped, glossy orb)
+        // Actions remain stateless; the voice control is the primary focus.
         actionsPane = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
+            clipChildren = false
             isVerticalScrollBarEnabled = false
         }
         val actionsContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(8), dp(4), dp(16))
+            setPadding(dp(4), dp(6), dp(4), dp(20))
+            clipChildren = false
             layoutTransition = android.animation.LayoutTransition().apply {
                 enableTransitionType(android.animation.LayoutTransition.CHANGING)
             }
         }
         actionsPane.addView(actionsContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // Status pill with colored dot
-        val statusPill = LinearLayout(this).apply {
+        val voiceSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(9), dp(16), dp(9))
-            background = getDrawable(R.drawable.loka_pill_button)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         statusDot = View(this).apply {
             background = ovalDrawable(getColor(R.color.loka_cyan))
         }
-        statusPill.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+        statusRow.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
             marginEnd = dp(8)
         })
         statusText = TextView(this).apply {
@@ -453,13 +481,11 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_navy))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        statusPill.addView(statusText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        actionsContent.addView(statusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(12)
-            bottomMargin = dp(28)
+        statusRow.addView(statusText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        voiceSection.addView(statusRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(18)
         })
 
-        // Glossy Voice Orb + animated pulse halo
         val orbContainer = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -469,23 +495,22 @@ class MainActivity : Activity() {
             alpha = 0f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        orbContainer.addView(micHaloView, FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER))
+        orbContainer.addView(micHaloView, FrameLayout.LayoutParams(dp(144), dp(144), Gravity.CENTER))
 
-        pushToTalkButton = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_mic)
+        pushToTalkButton = AnimatedVoiceButton(this).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(42), dp(42), dp(42), dp(42))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
             background = getDrawable(R.drawable.loka_mic_button)
-            elevation = dp(16).toFloat()
+            elevation = dp(12).toFloat()
             contentDescription = "Push to talk. Tap once to start listening and tap again to stop."
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 onPushToTalkClicked()
             }
         }
-        orbContainer.addView(pushToTalkButton, FrameLayout.LayoutParams(dp(136), dp(136), Gravity.CENTER))
-        actionsContent.addView(orbContainer, LinearLayout.LayoutParams(dp(172), dp(172)).apply {
-            bottomMargin = dp(14)
+        orbContainer.addView(pushToTalkButton, FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER))
+        voiceSection.addView(orbContainer, LinearLayout.LayoutParams(dp(152), dp(152)).apply {
+            bottomMargin = dp(4)
         })
 
         micCaptionText = TextView(this).apply {
@@ -493,15 +518,18 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(getColor(R.color.loka_muted))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(28))
+            setPadding(dp(6), 0, dp(6), dp(2))
         }
-        actionsContent.addView(micCaptionText, matchWidthWrap())
+        voiceSection.addView(micCaptionText, matchWidthWrap())
+        actionsContent.addView(voiceSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
 
-        // Clean frosted glass result card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(20), dp(22), dp(20))
             setBackgroundResource(R.drawable.conversation_card)
+            elevation = dp(5).toFloat()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             layoutTransition = android.animation.LayoutTransition().apply {
                 enableTransitionType(android.animation.LayoutTransition.CHANGING)
@@ -534,23 +562,17 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_navy))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        stopSpeechButton = createSpeechStopButton()
-        val responseRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        responseRow.addView(responseText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            rightMargin = dp(10)
-        })
-        responseRow.addView(stopSpeechButton, LinearLayout.LayoutParams(dp(44), dp(44)))
-        card.addView(responseRow, matchWidthWrap())
+        card.addView(responseText, matchWidthWrap())
         responseActionsLayout = createMessageActionRow(
+            playbackKey = ACTION_PLAYBACK_KEY,
             onPlay = { replayLastActionReply() },
             onCopy = { copyMessageToClipboard(lastActionReplyText) }
         ).apply {
             visibility = View.GONE
         }
-        card.addView(responseActionsLayout, matchWidthWrap())
+        card.addView(responseActionsLayout, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
         newsResultsLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -560,7 +582,7 @@ class MainActivity : Activity() {
             bottomMargin = dp(20)
         })
 
-        // Secondary action pill: Saved notes
+        // Saved notes shortcut.
         notesButton = Button(this).apply {
             text = "Saved notes"
             textSize = 15f
@@ -568,12 +590,12 @@ class MainActivity : Activity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_navy))
             background = getDrawable(R.drawable.loka_pill_button)
-            minHeight = dp(52)
+            minHeight = dp(50)
             setPadding(dp(20), 0, dp(20), 0)
             contentDescription = "View notes saved on this device"
             setOnClickListener { showSavedNotes() }
         }
-        actionsContent.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        actionsContent.addView(notesButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
 
         // News connection log (hidden until a news request is made)
         gatewayLogToggleButton = Button(this).apply {
@@ -603,7 +625,7 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_muted))
             setTextIsSelectable(true)
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            setBackgroundResource(R.drawable.conversation_card)
+            setBackgroundResource(R.drawable.glass_panel)
             visibility = View.GONE
         }
         actionsContent.addView(gatewayLogText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -620,7 +642,7 @@ class MainActivity : Activity() {
         val chatHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), dp(12))
+            setPadding(dp(4), dp(2), dp(4), dp(10))
         }
         chatThreadButton = TextView(this).apply {
             text = "${activeChat().title}  ▾"
@@ -642,8 +664,10 @@ class MainActivity : Activity() {
 
         val memoryBadgeView = TextView(this).apply {
             text = "Memory on · Saved locally"
-            textSize = 12f
+            textSize = 11f
             setTextColor(getColor(R.color.loka_muted))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            gravity = Gravity.CENTER_VERTICAL
         }
         memoryBadge = memoryBadgeView
         chatHeader.addView(memoryBadgeView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -656,7 +680,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             minHeight = dp(40)
             setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = getDrawable(R.drawable.loka_pill_button)
+            background = null
             isClickable = true
             isFocusable = true
             contentDescription = "Clear conversation memory"
@@ -664,16 +688,19 @@ class MainActivity : Activity() {
         }
         clearChatButton = clearBtn
         chatHeader.addView(clearBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        chatPane.addView(chatHeader, matchWidthWrap())
+        chatPane.addView(chatHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6)
+        })
 
         chatScrollView = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             isVerticalScrollBarEnabled = false
+            setPadding(0, dp(10), 0, dp(8))
         }
         chatMessagesLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(2), dp(4), dp(2), dp(12))
+            setPadding(dp(2), dp(4), dp(2), dp(14))
             layoutTransition = android.animation.LayoutTransition().apply {
                 enableTransitionType(android.animation.LayoutTransition.CHANGING)
             }
@@ -685,8 +712,8 @@ class MainActivity : Activity() {
         val composerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(8), dp(6))
-            background = getDrawable(R.drawable.loka_pill_button)
+            setPadding(dp(14), dp(7), dp(8), dp(7))
+            background = getDrawable(R.drawable.glass_composer)
         }
         chatInputEdit = EditText(this).apply {
             hint = "Ask a follow-up…"
@@ -710,7 +737,7 @@ class MainActivity : Activity() {
         composerBar.addView(chatInputEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         chatMicButton = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_mic)
+            setImageResource(R.drawable.ic_voice_waveform)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = getDrawable(R.drawable.loka_pill_button)
@@ -824,11 +851,11 @@ class MainActivity : Activity() {
         })
 
         val wordmark = TextView(this).apply {
-            val label = "LOKA"
+            val label = "LOKA AI"
             text = android.text.SpannableString(label).apply {
                 setSpan(
                     android.text.style.ForegroundColorSpan(getColor(R.color.loka_teal_dark)),
-                    2,
+                    5,
                     label.length,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
@@ -870,6 +897,7 @@ class MainActivity : Activity() {
     }
 
     private fun switchTab(tab: WorkspaceTab) {
+        if (tab != activeTab && isVoicePlaybackActive) stopActiveVoicePlayback()
         activeTab = tab
         val isActions = tab == WorkspaceTab.ACTIONS
         actionsPane.visibility = if (isActions) View.VISIBLE else View.GONE
@@ -892,7 +920,7 @@ class MainActivity : Activity() {
         if (!::brandTitle.isInitialized || !::greetingText.isInitialized) return
         val language = selectedAssistantLanguage
         greetingText.text = uiCopy().greeting
-        brandTitle.contentDescription = "LOKA. Choose assistant language. Current selection: ${language.displayName}."
+        brandTitle.contentDescription = "Loka AI. Choose assistant language. Current selection: ${language.displayName}."
         applyLocalizedUi()
     }
 
@@ -1204,7 +1232,12 @@ class MainActivity : Activity() {
         }
 
         val spokenResponse = if (sequence.allActionsSucceeded &&
-            sequence.actions.none { it is LokaIntent.GetNews || it is LokaIntent.UiAutomate } && sequence.preferredReply != null
+            sequence.actions.none {
+                it is LokaIntent.GetNews ||
+                    it is LokaIntent.UiAutomate ||
+                    it is LokaIntent.DeleteNote ||
+                    it is LokaIntent.DeleteReminder
+            } && sequence.preferredReply != null
         ) {
             sequence.preferredReply
         } else {
@@ -1985,7 +2018,19 @@ class MainActivity : Activity() {
                     rawTranscript = rawTranscript,
                     canReadContacts = true
                 )
-                val uiMessage = when (execResult.status) {
+                val deleteCount = execResult.affectedItemCount
+                val uiMessage = if (
+                    deleteCount != null &&
+                    (action is LokaIntent.DeleteNote || action is LokaIntent.DeleteReminder)
+                ) {
+                    ResponseFormatter.deleteConfirmed(
+                        deleteCount,
+                        action is LokaIntent.DeleteReminder,
+                        languageMix,
+                        selectedAssistantLanguage,
+                        isMixed
+                    )
+                } else when (execResult.status) {
                     ExecutionOutcomeStatus.UNSUPPORTED -> when (action) {
                         is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
                         is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
@@ -2042,16 +2087,24 @@ class MainActivity : Activity() {
         val mix = resolveReplyMix(transcript, sttLanguageCode, sequence.utterance.languageMix)
         val replyLangCode = sttLanguageCode ?: sequence.sttLanguageCode
         transcriptText.text = transcript
-        val lower = transcript.trim().lowercase()
-        val isYes = Regex(
-            """(?i)\b(yes|yeah|yep|yup|sure|confirm|ok|okay|delete|haan|ha|ji|kar\s+do|theek\s+hai|houdu|howdu|haudu|sari|maadu)\b|(?<!\p{L})(?:हाँ|हां|जी|ठीक\s+है|कर\s+दो|ಹೌದು|ಸರಿ|ಮಾಡು|ஆம்|అవును|അതെ|হ্যাঁ|हो)(?!\p{L})"""
-        ).containsMatchIn(lower)
-        val isNo = Regex(
-            """(?i)\b(no|nope|nah|cancel|stop|don't|dont|nahi|mat\s+karo|rehne\s+do|chhodo|beda|illa)\b|(?<!\p{L})(?:नहीं|नही|मत\s+करो|रहने\s+दो|छोड़ो|ಬೇಡ|ಇಲ್ಲ|ಇಲ್ಲಾ|இல்லை|வேண்டாம்|వద్దు|కాదు|വേണ്ട|ना|না)(?!\p{L})"""
-        ).containsMatchIn(lower)
+        fun reprompt() {
+            val rePrompt = actionResponseFormatter.format(
+                action ?: LokaIntent.Unknown(""),
+                mix,
+                selectedAssistantLanguage,
+                isDeliberatelyMixed(sequence)
+            )
+            responseText.text = rePrompt
+            voiceResponder.speak(
+                rePrompt,
+                mix,
+                isOnline = isOnline,
+                sttLanguageCode = replyLangCode ?: preferredSpeechLanguage()
+            )
+        }
 
-        when {
-            isYes && !isNo && (action is LokaIntent.DeleteNote || action is LokaIntent.DeleteReminder) -> {
+        when (ConfirmationReplyParser.parse(transcript)) {
+            ConfirmationReply.CONFIRM -> if (action is LokaIntent.DeleteNote || action is LokaIntent.DeleteReminder) {
                 awaitingDeleteConfirmation = false
                 val result = executeLocalAction(action, mix)
                 sequence.responses += result.response
@@ -2062,8 +2115,10 @@ class MainActivity : Activity() {
                     sttLanguageCode = replyLangCode
                 )
                 runNextAction()
+            } else {
+                reprompt()
             }
-            isNo -> {
+            ConfirmationReply.CANCEL -> {
                 awaitingDeleteConfirmation = false
                 sequence.responses += ResponseFormatter.deleteCancelled(mix, selectedAssistantLanguage, isDeliberatelyMixed(sequence))
                 sequence.allActionsSucceeded = false
@@ -2074,21 +2129,7 @@ class MainActivity : Activity() {
                 )
                 runNextAction()
             }
-            else -> {
-                val rePrompt = actionResponseFormatter.format(
-                    action ?: LokaIntent.Unknown(""),
-                    mix,
-                    selectedAssistantLanguage,
-                    isDeliberatelyMixed(sequence)
-                )
-                responseText.text = rePrompt
-                voiceResponder.speak(
-                    rePrompt,
-                    mix,
-                    isOnline = isOnline,
-                    sttLanguageCode = replyLangCode ?: preferredSpeechLanguage()
-                )
-            }
+            ConfirmationReply.UNKNOWN -> reprompt()
         }
         renderState()
     }
@@ -2290,9 +2331,7 @@ class MainActivity : Activity() {
         )
         pushToTalkButton.isEnabled = recordingState != RecordingState.PROCESSING || uiAutomationActive
         pushToTalkButton.alpha = if (recordingState == RecordingState.PROCESSING && !uiAutomationActive) 0.6f else 1f
-        pushToTalkButton.setImageResource(
-            if (listening || uiAutomationActive) R.drawable.ic_stop else R.drawable.ic_mic
-        )
+        pushToTalkButton.setStopState(listening || uiAutomationActive)
         pushToTalkButton.background = getDrawable(
             when (recordingState) {
                 RecordingState.READY -> R.drawable.loka_mic_button
@@ -2310,7 +2349,18 @@ class MainActivity : Activity() {
             RecordingState.LISTENING -> copy.listeningTapToFinish
             RecordingState.PROCESSING -> if (uiAutomationActive) "Working in another app · Tap to stop" else copy.processingAction
         }
-        if (listening) startMicPulse() else stopMicPulse()
+        if (listening) {
+            startMicPulse()
+        } else {
+            stopMicPulse()
+            val haloColor = getColor(
+                if (recordingState == RecordingState.READY) R.color.loka_teal else R.color.loka_cyan
+            )
+            micHaloView.background = ovalDrawable(
+                Color.argb(32, Color.red(haloColor), Color.green(haloColor), Color.blue(haloColor))
+            )
+            micHaloView.alpha = 0.45f
+        }
         if (::chatMicButton.isInitialized) {
             chatMicButton.isEnabled = recordingState != RecordingState.PROCESSING
         }
@@ -2321,7 +2371,9 @@ class MainActivity : Activity() {
                 lastActionReplyText.isNotBlank()
             ) View.VISIBLE else View.GONE
             chatMicButton.alpha = if (recordingState == RecordingState.PROCESSING) 0.55f else 1f
-            chatMicButton.setImageResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic)
+            chatMicButton.setImageResource(
+                if (listening) R.drawable.ic_stop else R.drawable.ic_voice_waveform
+            )
             chatMicButton.background = getDrawable(
                 when (recordingState) {
                     RecordingState.READY -> R.drawable.loka_pill_button
@@ -2450,7 +2502,21 @@ class MainActivity : Activity() {
         updateChatThreadLabel()
         if (!::chatMessagesLayout.isInitialized) return
         chatMessagesLayout.removeAllViews()
-        val messages = activeChat().messages
+        chatPlaybackRows.clear()
+        val thread = activeChat()
+        val messages = thread.messages
+        val threadPlaybackPrefix = "$CHAT_PLAYBACK_PREFIX${thread.id}:"
+        val currentPlaybackKey = activePlaybackKey
+        val playbackMessageIndex = currentPlaybackKey?.substringAfterLast(':')?.toIntOrNull()
+        if (
+            isVoicePlaybackActive &&
+            currentPlaybackKey?.startsWith(CHAT_PLAYBACK_PREFIX) == true &&
+            (!currentPlaybackKey.startsWith(threadPlaybackPrefix) ||
+                playbackMessageIndex == null ||
+                playbackMessageIndex !in messages.indices)
+        ) {
+            stopActiveVoicePlayback()
+        }
         if (messages.isEmpty()) {
             val emptyCard = TextView(this).apply {
                 text = "This chat remembers your thread so you can ask follow-up questions by voice or text.\n\nThe main Actions button stays stateless and never retains memory."
@@ -2465,13 +2531,14 @@ class MainActivity : Activity() {
             })
             return
         }
-        messages.forEach { entry ->
-            chatMessagesLayout.addView(createChatBubble(entry))
+        messages.forEachIndexed { index, entry ->
+            val playbackKey = chatPlaybackKey(thread.id, index)
+            chatMessagesLayout.addView(createChatBubble(entry, playbackKey))
         }
         chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun createChatBubble(entry: ChatEntry): View {
+    private fun createChatBubble(entry: ChatEntry, playbackKey: String): View {
         val isUser = entry.role == "user"
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2487,7 +2554,7 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_navy))
             setTextIsSelectable(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+            maxWidth = (resources.displayMetrics.widthPixels * (if (isUser) 0.78f else 0.70f)).toInt()
             setBackgroundResource(if (isUser) R.drawable.chat_bubble_user else R.drawable.chat_bubble_assistant)
         }
         val messageColumn = LinearLayout(this).apply {
@@ -2499,25 +2566,53 @@ class MainActivity : Activity() {
         ))
         if (!isUser) {
             messageColumn.addView(createMessageActionRow(
-                onPlay = { replayChatMessage(entry.text) },
-                onCopy = { copyMessageToClipboard(entry.text) }
+                playbackKey = playbackKey,
+                onPlay = { replayChatMessage(entry.text, playbackKey) },
+                onCopy = { copyMessageToClipboard(entry.text) },
+                trackChatPlayback = true
             ), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
             })
         }
-        wrapper.addView(messageColumn)
+        if (isUser) {
+            wrapper.addView(messageColumn)
+        } else {
+            val assistantMark = ImageView(this).apply {
+                setImageResource(R.drawable.ic_voice_waveform)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = getDrawable(R.drawable.chat_avatar_glass)
+                contentDescription = "Loka AI"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            wrapper.addView(assistantMark, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                marginEnd = dp(8)
+                topMargin = dp(2)
+            })
+            wrapper.addView(messageColumn)
+        }
         return wrapper
     }
 
-    private fun createMessageActionRow(onPlay: () -> Unit, onCopy: () -> Unit): LinearLayout {
+    private fun createMessageActionRow(
+        playbackKey: String,
+        onPlay: () -> Unit,
+        onCopy: () -> Unit,
+        trackChatPlayback: Boolean = false
+    ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            tag = playbackKey
+            setPadding(0, dp(2), 0, dp(2))
             addView(messageActionButton("play", onPlay))
             addView(messageActionButton("copy", onCopy),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginStart = dp(8)
                 })
+        }
+        if (trackChatPlayback) {
+            chatPlaybackRows.getOrPut(playbackKey) { mutableListOf() }.add(row)
         }
         updateMessageActionRowLabels(row)
         return row
@@ -2525,13 +2620,13 @@ class MainActivity : Activity() {
 
     private fun messageActionButton(actionName: String, action: () -> Unit): TextView =
         TextView(this).apply {
-            textSize = 12f
+            textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_teal_dark))
             gravity = Gravity.CENTER
-            minHeight = dp(34)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = getDrawable(R.drawable.loka_pill_button)
+            minHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = getDrawable(R.drawable.message_action_button)
             isClickable = true
             isFocusable = true
             tag = actionName
@@ -2540,26 +2635,96 @@ class MainActivity : Activity() {
 
     private fun updateMessageActionRowLabels(row: LinearLayout) {
         val copy = uiCopy()
+        val rowKey = row.tag as? String
+        val isPlaying = isVoicePlaybackActive && rowKey == activePlaybackKey
         for (index in 0 until row.childCount) {
             val button = row.getChildAt(index) as? TextView ?: continue
             val isPlay = button.tag == "play"
-            val label = if (isPlay) copy.play else copy.copy
-            button.text = if (isPlay) "▶ $label" else "▣ $label"
-            button.contentDescription = if (isPlay) "$label message" else "$label entire message"
+            val label = when {
+                !isPlay -> copy.copy
+                isPlaying -> copy.stop
+                else -> copy.play
+            }
+            button.text = when {
+                !isPlay -> "▣ $label"
+                isPlaying -> "■ $label"
+                else -> "▶ $label"
+            }
+            button.setTextColor(getColor(
+                if (isPlay && isPlaying) R.color.loka_recording else R.color.loka_teal_dark
+            ))
+            button.contentDescription = if (isPlay) {
+                if (isPlaying) "$label playback" else "$label message"
+            } else {
+                "$label entire message"
+            }
         }
     }
 
+    private fun handleSpeechPlaybackState(isPlaying: Boolean) {
+        isVoicePlaybackActive = isPlaying
+        if (isPlaying) {
+            if (activePlaybackKey == null) {
+                activePlaybackKey = when (activeTab) {
+                    WorkspaceTab.ACTIONS -> ACTION_PLAYBACK_KEY
+                    WorkspaceTab.CHAT -> {
+                        val thread = activeChat()
+                        val replyIndex = thread.messages.indexOfLast { it.role == "assistant" }
+                        if (replyIndex >= 0) chatPlaybackKey(thread.id, replyIndex) else null
+                    }
+                }
+            }
+        } else {
+            activePlaybackKey = null
+        }
+        updatePlaybackActionRows()
+    }
+
+    private fun updatePlaybackActionRows() {
+        if (::responseActionsLayout.isInitialized) {
+            updateMessageActionRowLabels(responseActionsLayout)
+        }
+        chatPlaybackRows.values.flatten().forEach(::updateMessageActionRowLabels)
+    }
+
+    private fun toggleVoicePlayback(
+        playbackKey: String,
+        text: String,
+        languageMix: LanguageMix,
+        speechLanguageCode: String?
+    ) {
+        if (text.isBlank()) return
+        if (isVoicePlaybackActive && activePlaybackKey == playbackKey) {
+            stopActiveVoicePlayback()
+            return
+        }
+        activePlaybackKey = playbackKey
+        isVoicePlaybackActive = true
+        updatePlaybackActionRows()
+        voiceResponder.speak(text, languageMix, isOnline, speechLanguageCode)
+    }
+
+    private fun stopActiveVoicePlayback() {
+        activePlaybackKey = null
+        isVoicePlaybackActive = false
+        voiceResponder.stop()
+        updatePlaybackActionRows()
+    }
+
+    private fun chatPlaybackKey(threadId: String, messageIndex: Int): String =
+        "$CHAT_PLAYBACK_PREFIX$threadId:$messageIndex"
+
     private fun replayLastActionReply() {
         if (lastActionReplyText.isBlank()) return
-        voiceResponder.speak(
-            lastActionReplyText,
-            lastActionReplyMix,
-            isOnline,
-            lastActionSpeechLanguageCode ?: preferredSpeechLanguage()
+        toggleVoicePlayback(
+            playbackKey = ACTION_PLAYBACK_KEY,
+            text = lastActionReplyText,
+            languageMix = lastActionReplyMix,
+            speechLanguageCode = lastActionSpeechLanguageCode ?: preferredSpeechLanguage()
         )
     }
 
-    private fun replayChatMessage(text: String) {
+    private fun replayChatMessage(text: String, playbackKey: String) {
         val mix = resolveReplyMix(text, null, LanguageMix.ENGLISH)
         val speechLanguage = if (LanguageMixDetector.isDeliberatelyMixed(text)) {
             when (mix) {
@@ -2570,7 +2735,7 @@ class MainActivity : Activity() {
         } else {
             selectedAssistantLanguage.code
         }
-        voiceResponder.speak(text, mix, isOnline, speechLanguage)
+        toggleVoicePlayback(playbackKey, text, mix, speechLanguage)
     }
 
     private fun copyMessageToClipboard(text: String) {
@@ -2632,6 +2797,9 @@ class MainActivity : Activity() {
                 chatSendButton.isEnabled = true
                 chatSendButton.alpha = 1f
                 thread.messages += ChatEntry("assistant", reply)
+                if (fromVoice) {
+                    activePlaybackKey = chatPlaybackKey(thread.id, thread.messages.lastIndex)
+                }
                 saveChatHistory()
                 renderChatMessages()
                 if (fromVoice) {
@@ -2789,6 +2957,174 @@ class MainActivity : Activity() {
     }
 
     private fun matchWidthWrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+    private class AnimatedVoiceButton(context: Context) : ImageButton(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fluidClipPath = android.graphics.Path()
+        private var phase = 0f
+        private var showingStop = false
+        private val waveformAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
+            duration = 1_800L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        fun setStopState(showStop: Boolean) {
+            if (showingStop == showStop) return
+            showingStop = showStop
+            updateWaveformAnimation()
+            invalidate()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            updateWaveformAnimation()
+        }
+
+        override fun onDetachedFromWindow() {
+            waveformAnimator.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            updateWaveformAnimation()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val contentWidth = width - paddingLeft - paddingRight
+            val contentHeight = height - paddingTop - paddingBottom
+            if (contentWidth <= 0 || contentHeight <= 0) return
+
+            if (showingStop) {
+                val saveCount = canvas.save()
+                canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
+                paint.shader = null
+                paint.color = Color.WHITE
+                val side = minOf(contentWidth, contentHeight) * 0.28f
+                val centerX = contentWidth / 2f
+                val centerY = contentHeight / 2f
+                canvas.drawRoundRect(
+                    RectF(
+                        centerX - side / 2f,
+                        centerY - side / 2f,
+                        centerX + side / 2f,
+                        centerY + side / 2f
+                    ),
+                    side * 0.12f,
+                    side * 0.12f,
+                    paint
+                )
+                canvas.restoreToCount(saveCount)
+            } else {
+                drawLavaLampGlow(canvas)
+                val saveCount = canvas.save()
+                canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
+                drawAnimatedWaveform(canvas, contentWidth.toFloat(), contentHeight.toFloat())
+                canvas.restoreToCount(saveCount)
+            }
+        }
+
+        private fun drawLavaLampGlow(canvas: Canvas) {
+            val side = minOf(width, height).toFloat()
+            val centerX = width / 2f
+            val centerY = height / 2f
+            val radius = side * 0.46f
+            fluidClipPath.reset()
+            fluidClipPath.addCircle(centerX, centerY, side / 2f, android.graphics.Path.Direction.CW)
+            val saveCount = canvas.save()
+            canvas.clipPath(fluidClipPath)
+
+            val violetX = centerX + sin(phase * 0.7f).toFloat() * side * 0.16f
+            val violetY = centerY + cos(phase * 0.55f).toFloat() * side * 0.12f
+            paint.shader = android.graphics.RadialGradient(
+                violetX,
+                violetY,
+                radius,
+                intArrayOf(Color.argb(92, 181, 139, 255), Color.TRANSPARENT),
+                null,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(violetX, violetY, radius, paint)
+
+            val cyanX = centerX + cos(phase * 0.62f + 2f).toFloat() * side * 0.16f
+            val cyanY = centerY + sin(phase * 0.48f + 2f).toFloat() * side * 0.12f
+            paint.shader = android.graphics.RadialGradient(
+                cyanX,
+                cyanY,
+                radius,
+                intArrayOf(Color.argb(78, 88, 199, 247), Color.TRANSPARENT),
+                null,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cyanX, cyanY, radius, paint)
+            paint.shader = null
+            canvas.restoreToCount(saveCount)
+        }
+
+        private fun drawAnimatedWaveform(canvas: Canvas, contentWidth: Float, contentHeight: Float) {
+            val count = 5
+            val slotWidth = contentWidth / count
+            val barWidth = slotWidth * 0.32f
+            val centerY = contentHeight / 2f
+            val purple = Color.rgb(201, 177, 255)
+            val cyan = Color.rgb(119, 222, 255)
+            for (index in 0 until count) {
+                val pulse = (0.5 + 0.5 * sin(phase + index * 0.72)).toFloat()
+                val barHeight = contentHeight * (0.24f + 0.5f * pulse)
+                val centerX = slotWidth * (index + 0.5f) +
+                    sin(phase * 0.55f + index * 0.68f).toFloat() * slotWidth * 0.05f
+                val y = centerY + cos(phase * 0.64f + index * 0.7f).toFloat() * contentHeight * 0.035f
+                val tint = ((index / (count - 1f)) + sin(phase * 0.35f).toFloat() * 0.08f).coerceIn(0f, 1f)
+                val color = blend(purple, cyan, tint)
+                paint.shader = android.graphics.LinearGradient(
+                    centerX,
+                    y - barHeight / 2f,
+                    centerX,
+                    y + barHeight / 2f,
+                    blend(color, Color.WHITE, 0.3f),
+                    color,
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawRoundRect(
+                    RectF(
+                        centerX - barWidth / 2f,
+                        y - barHeight / 2f,
+                        centerX + barWidth / 2f,
+                        y + barHeight / 2f
+                    ),
+                    barWidth / 2f,
+                    barWidth / 2f,
+                    paint
+                )
+            }
+            paint.shader = null
+        }
+
+        private fun blend(start: Int, end: Int, fraction: Float): Int {
+            val inverse = 1f - fraction
+            return Color.argb(
+                (Color.alpha(start) * inverse + Color.alpha(end) * fraction).toInt(),
+                (Color.red(start) * inverse + Color.red(end) * fraction).toInt(),
+                (Color.green(start) * inverse + Color.green(end) * fraction).toInt(),
+                (Color.blue(start) * inverse + Color.blue(end) * fraction).toInt()
+            )
+        }
+
+        private fun updateWaveformAnimation() {
+            val shouldAnimate = isAttachedToWindow && isShown && !showingStop
+            if (shouldAnimate && !waveformAnimator.isStarted) {
+                waveformAnimator.start()
+            } else if (!shouldAnimate && waveformAnimator.isStarted) {
+                waveformAnimator.cancel()
+            }
+        }
+    }
 
     private class LoadingWaveformView(
         context: Context,
