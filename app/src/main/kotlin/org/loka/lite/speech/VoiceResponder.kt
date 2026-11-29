@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import org.loka.lite.BuildConfig
+import org.loka.lite.SarvamKeyStore
 import org.loka.lite.engine.LanguageMix
 import java.io.File
 import java.util.Locale
@@ -23,9 +23,24 @@ class VoiceResponder(context: Context) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
-    private val sarvamTtsClient: SarvamTtsClient? = BuildConfig.SARVAM_API_KEY
-        .takeIf { it.isNotBlank() }
-        ?.let { SarvamTtsClient(it, BuildConfig.SARVAM_BACKUP_API_KEY) }
+    private var cachedTtsKeyPair: Pair<String, String>? = null
+    private var cachedSarvamTtsClient: SarvamTtsClient? = null
+    private val sarvamTtsClient: SarvamTtsClient?
+        get() {
+            val key = SarvamKeyStore.getApiKey(appContext)
+            if (key.isBlank()) {
+                cachedTtsKeyPair = null
+                cachedSarvamTtsClient = null
+                return null
+            }
+            val backup = SarvamKeyStore.getBackupApiKey(appContext)
+            val pair = key to backup
+            if (pair != cachedTtsKeyPair) {
+                cachedTtsKeyPair = pair
+                cachedSarvamTtsClient = SarvamTtsClient(key, backup)
+            }
+            return cachedSarvamTtsClient
+        }
 
     private val androidTts = TextToSpeech(appContext, this)
     private var androidTtsReady = false

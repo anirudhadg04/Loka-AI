@@ -9,7 +9,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import org.loka.lite.BuildConfig
+import org.loka.lite.SarvamKeyStore
 import java.util.concurrent.Executors
 
 /** Push-to-talk transcription using Loka AI Saaras v4 as the only speech recognizer. */
@@ -22,9 +22,24 @@ class SpeechToTextManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val wavRecorder = WavAudioRecorder(context.cacheDir)
-    private val sarvamClient = BuildConfig.SARVAM_API_KEY
-        .takeIf(String::isNotBlank)
-        ?.let { SarvamSpeechClient(it, BuildConfig.SARVAM_BACKUP_API_KEY) }
+    private var cachedKeyPair: Pair<String, String>? = null
+    private var cachedSarvamClient: SarvamSpeechClient? = null
+
+    private fun currentSarvamClient(): SarvamSpeechClient? {
+        val key = SarvamKeyStore.getApiKey(context)
+        if (key.isBlank()) {
+            cachedKeyPair = null
+            cachedSarvamClient = null
+            return null
+        }
+        val backup = SarvamKeyStore.getBackupApiKey(context)
+        val pair = key to backup
+        if (pair != cachedKeyPair) {
+            cachedKeyPair = pair
+            cachedSarvamClient = SarvamSpeechClient(key, backup)
+        }
+        return cachedSarvamClient
+    }
 
     private var awaitingResult = false
     private var activeRecording = false
@@ -32,10 +47,10 @@ class SpeechToTextManager(
     private var activePreferredLanguageCode: String? = null
     private var recognizer: SpeechRecognizer? = null
 
-    fun isAvailable(): Boolean = sarvamClient != null || SpeechRecognizer.isRecognitionAvailable(context)
+    fun isAvailable(): Boolean = currentSarvamClient() != null || SpeechRecognizer.isRecognitionAvailable(context)
 
     fun describeAvailability(): String = if (isAvailable()) {
-        if (sarvamClient != null) "Loka AI Saaras v4 · Android offline fallback"
+        if (currentSarvamClient() != null) "Loka AI Saaras v4 · Android offline fallback"
         else "Sarvam API key missing · Android offline fallback"
     } else {
         "Speech recognition is unavailable on this device"
@@ -50,9 +65,9 @@ class SpeechToTextManager(
             return
         }
 
-        val client = sarvamClient
+        val client = currentSarvamClient()
         if (client == null) {
-            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
+            onRecognitionError("Sarvam API key is not set. Tap API Key at the top to add your key.")
             return
         }
         if (!isOnline) {
@@ -93,11 +108,11 @@ class SpeechToTextManager(
             return
         }
 
-        val client = sarvamClient
+        val client = currentSarvamClient()
         if (client == null) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
+            onRecognitionError("Sarvam API key is not set. Tap API Key at the top to add your key.")
             return
         }
 
