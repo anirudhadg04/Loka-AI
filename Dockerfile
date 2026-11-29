@@ -1,20 +1,27 @@
-FROM python:3.12-slim
+# Build the actual Kotlin Android app. The resulting APK is copied into a
+# Compose-managed volume and installed into the Android emulator container.
+FROM ghcr.io/cirruslabs/android-sdk:35 AS apk-builder
 
-WORKDIR /app
+WORKDIR /workspace
 
-# Copy the Loka AI web companion server and static UI
-COPY web/ /app/web/
+COPY . .
 
-# Persist SQLite notes/reminders inside /app/data
-RUN mkdir -p /app/data
+ARG SARVAM_API_KEY=
+ARG SARVAM_BACKUP_API_KEY=
+ENV SARVAM_API_KEY=${SARVAM_API_KEY}
+ENV SARVAM_BACKUP_API_KEY=${SARVAM_BACKUP_API_KEY}
+ENV JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
 
-ENV PORT=3000 \
-    LOKA_DB_PATH=/app/data/loka.db \
-    PYTHONUNBUFFERED=1
+RUN curl -4 -fSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle-8.9-bin.zip \
+    && mkdir -p /opt/gradle \
+    && unzip -q /tmp/gradle-8.9-bin.zip -d /opt/gradle \
+    && rm -f /tmp/gradle-8.9-bin.zip \
+    && /opt/gradle/gradle-8.9/bin/gradle --no-daemon assembleDebug \
+    && mkdir -p /artifacts \
+    && cp app/build/outputs/apk/debug/app-debug.apk /artifacts/loka-ai.apk
 
-EXPOSE 3000
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health')" || exit 1
-
-CMD ["python", "/app/web/server.py"]
+# Utility stage used by Compose to copy the APK into its named volume.
+FROM alpine:3.21 AS apk-export
+RUN apk add --no-cache coreutils
+COPY --from=apk-builder /artifacts/loka-ai.apk /loka-ai.apk
+CMD ["cp", "/loka-ai.apk", "/artifacts/loka-ai.apk"]
