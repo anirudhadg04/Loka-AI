@@ -54,7 +54,8 @@ data class InstalledAppEntry(
     val supportsSearchIntent: Boolean = false,
     val supportsWebUrls: Boolean = false,
     val supportsGeoUrls: Boolean = false,
-    val isSystemApp: Boolean = false
+    val isSystemApp: Boolean = false,
+    val category: AppCategory = AppCategory.OTHER
 )
 
 /** Device-level capability profile constructed at runtime without device-specific hardcoding. */
@@ -72,4 +73,11 @@ data class DeviceProfile(
         installedApps.firstOrNull { it.packageName.equals(packageName, ignoreCase = true) }
 
     fun installedAppNames(): List<String> = installedApps.map { it.appName }.distinct()
+
+    fun appsInCategory(category: AppCategory): List<InstalledAppEntry> =
+        installedApps.filter { it.category == category }
+
+    fun categorizedApps(): Map<AppCategory, List<InstalledAppEntry>> =
+        AppCategory.entries.associateWith { category -> appsInCategory(category) }
+            .filterValues { it.isNotEmpty() }
 }

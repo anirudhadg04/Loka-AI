@@ -14,7 +14,7 @@ data class SarvamSttResult(
 )
 
 /**
- * Stateless HTTP client for Sarvam AI's Saaras v4 Speech-to-Text endpoint.
+ * Stateless HTTP client for Loka AI's Saaras v4 Speech-to-Text endpoint.
  * Sends only the ephemeral audio file with no user IDs, device IDs, or conversation history.
  */
 class SarvamSpeechClient(private val apiKey: String) {

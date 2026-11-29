@@ -7,7 +7,7 @@
 ## 1. Voice-First & Multilingual Interface *(Built)*
 - **100% Voice-Only Accessibility UI:** Large high-contrast Push-to-Talk button (`Tap to talk` / `Stop recording`), clear status indicator (`Ready`, `Listening…`, `Processing…`, `Offline mode · Ready`), and large-font transcript/response card.
 - **Assistant Language Selection:** Tap the greeting to choose one of the 11 languages shared by the configured Sarvam STT, NLU, and TTS models. English is the default. The preference is saved and used for online transcription, AI reply language, and speech output.
-- **Sarvam AI Speech & Voice:**
+- **Loka AI Speech & Voice:**
   - **STT (`saaras:v4`):** Ephemeral 16 kHz WAV upload with automatic detection by default or the selected language, using `codemix` output.
   - **NLU (`sarvam-105b-conversations`):** Stateless natural-language understanding, dynamic Q&A (`DirectAnswer`), and replies in the selected language.
   - **TTS (`bulbul:v3`):** Speaks replies in the selected language and deletes temporary audio immediately.
