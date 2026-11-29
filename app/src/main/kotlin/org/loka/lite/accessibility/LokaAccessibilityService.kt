@@ -161,6 +161,11 @@ class LokaAccessibilityService : AccessibilityService() {
         if (UiAutomationPolicy.isSensitiveScreen(liveSnapshot)) return false
         if (liveSnapshot.fingerprint != expectedFingerprint) return false
         if (actionType == UiActionType.BACK) return performGlobalAction(GLOBAL_ACTION_BACK)
+        if (actionType == UiActionType.HOME) return performGlobalAction(GLOBAL_ACTION_HOME)
+        if (actionType == UiActionType.WAIT) {
+            synchronized(eventMonitor) { eventMonitor.wait(800L) }
+            return true
+        }
         val root = contentRoot() ?: return false
         val nodes = collectNodePairs(root).map { it.first }
         val target = resolveLiveTarget(nodes, nodeId, expectedResourceId, expectedText) ?: return false
@@ -168,6 +173,7 @@ class LokaAccessibilityService : AccessibilityService() {
 
         return when (actionType) {
             UiActionType.CLICK -> clickNodeOrClickableParent(target)
+            UiActionType.LONG_PRESS -> longPressNode(target)
             UiActionType.TYPE -> {
                 if (inputText.isNullOrEmpty() || inputText.length > MAX_TYPE_LENGTH) return false
                 val targetContext = listOfNotNull(
@@ -203,9 +209,30 @@ class LokaAccessibilityService : AccessibilityService() {
             }
             UiActionType.SCROLL_DOWN -> performDynamicScroll(target, forward = true)
             UiActionType.SCROLL_UP -> performDynamicScroll(target, forward = false)
-            UiActionType.BACK -> false
+            UiActionType.BACK, UiActionType.HOME, UiActionType.WAIT -> false
             UiActionType.NONE -> false
         }
+    }
+
+    private fun longPressNode(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 4) {
+            if (current.isLongClickable && current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                return true
+            }
+            current = current.parent
+            depth++
+        }
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.isEmpty) return false
+        val path = android.graphics.Path().apply {
+            moveTo(rect.exactCenterX(), rect.exactCenterY())
+        }
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 550L)
+        val gesture = android.accessibilityservice.GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
     }
 
     private fun collectNodePairs(root: AccessibilityNodeInfo): List<Pair<AccessibilityNodeInfo, UiNodeSummary>> {
