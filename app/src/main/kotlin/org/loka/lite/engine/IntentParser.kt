@@ -101,11 +101,15 @@ class IntentParser(
         """(?is)\b(?<contact>.+?)\s+ge\s+whats\s*app\s+(?:message\s+)?(?:kalsu|kalisu|kalisi|send\s+maadu|send\s+madi|maadu|madi)\s*[:,;-]?\s*(?<message>.+)$"""
     )
     private val compoundSeparatorRegex = Regex("""(?i)\s+(?:and\s+then|and|also|then|aur|phir|matte|mattu)\s+""")
+    private val snakeGameRegex = Regex(
+        """(?i)^\s*(?:i\s+want\s+to\s+play|(?:play|open|start)\s+(?:the\s+)?snake(?:\s+game)?)[.!?]*\s*$"""
+    )
 
     /** Parses independent voice tasks without splitting ordinary note content such as "milk and bread". */
     fun parseAll(text: String, languageMix: LanguageMix): List<LokaIntent> {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return listOf(parse(trimmed, languageMix))
+        if (snakeGameRegex.matches(trimmed)) return listOf(LokaIntent.OpenSnakeGame)
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return listOf(it) }
         val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null

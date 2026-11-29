@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#080B1B">
+  <meta name="description" content="Loka AI — a multilingual, voice-first assistant for Android. Web preview running the app's own Kotlin engine.">
+  <title>Loka AI</title>
+  <link rel="icon" href="/loka_app_icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="page">
+    <!-- About / install panel -->
+    <aside class="about" aria-labelledby="aboutTitle">
+      <div class="brand">
+        <img src="/loka_app_icon.svg" alt="" width="56" height="56">
+        <div>
+          <h1 id="aboutTitle">Loka AI</h1>
+          <p class="tagline">Voice-first phone assistant for older users and people with disabilities, in 11 Indian languages.</p>
+        </div>
+      </div>
+
+      <p class="lede">
+        Loka AI is an <strong>Android app</strong>. This page runs the app's own Kotlin engine
+        (intent parser, safety gate, reply formatter, news gateway) inside Docker, with the phone's
+        main screen rebuilt for the browser.
+      </p>
+
+      <section class="panel" aria-labelledby="installTitle">
+        <h2 id="installTitle">Get the Android app</h2>
+        <a id="apkLink" class="primary-btn" href="/download/loka-ai.apk" download>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
+          Download APK <span id="apkSize" class="muted"></span>
+        </a>
+        <ol class="steps">
+          <li>Open the APK on an Android 8.0+ phone.</li>
+          <li>Allow installs from this source when Android asks.</li>
+          <li>Open <strong>Loka AI</strong> and tap the mic.</li>
+        </ol>
+      </section>
+
+      <section class="panel" aria-labelledby="statusTitle">
+        <h2 id="statusTitle">What's running here</h2>
+        <ul class="status-list">
+          <li><span class="dot ok"></span>On-device engine: notes, reminders, date &amp; time, Maps, app commands, health safety gate</li>
+          <li><span class="dot ok"></span>Live news through the app's restricted RSS gateway</li>
+          <li id="keyStatus"><span class="dot"></span>Checking Sarvam API key…</li>
+          <li><span class="dot info"></span>Launching apps, contacts and the Accessibility agent only run on a phone. Here they are shown, not faked.</li>
+        </ul>
+      </section>
+
+      <section class="panel try" aria-labelledby="tryTitle">
+        <h2 id="tryTitle">Try saying</h2>
+        <div class="chips" id="sampleChips">
+          <button type="button" data-cmd="Remember buy milk and bread">Remember buy milk and bread</button>
+          <button type="button" data-cmd="Remind me to call Mom tomorrow at 10 am">Remind me to call Mom tomorrow at 10 am</button>
+          <button type="button" data-cmd="Naale morning 10 gantege Mom ge call maadbeku, reminder haaku">Naale 10 gantege Mom ge call… (Kannada-English)</button>
+          <button type="button" data-cmd="What time is it?">What time is it?</button>
+          <button type="button" data-cmd="Nearest pediatrician for my baby">Nearest pediatrician for my baby</button>
+          <button type="button" data-cmd="What's happening in Bengaluru today?">What's happening in Bengaluru today?</button>
+          <button type="button" data-cmd="Open WhatsApp tell Amma I will be late">Open WhatsApp tell Amma I will be late</button>
+          <button type="button" data-cmd="I want to play">I want to play</button>
+          <button type="button" data-cmd="I have chest pain">I have chest pain</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Phone -->
+    <main class="phone-wrap">
+      <div class="phone" role="application" aria-label="Loka AI app">
+        <div class="statusbar" aria-hidden="true">
+          <span id="clock">--:--</span>
+          <span class="statusbar-right"><span id="engineBadge" class="engine">On-device</span></span>
+        </div>
+
+        <header class="app-header">
+          <button id="greetingBtn" class="greeting" type="button" aria-haspopup="dialog" aria-label="Change assistant language">
+            <span id="greetingText">Namaskara!</span>
+            <span id="languageName" class="lang-name">English</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="segmented" role="tablist" aria-label="Mode">
+            <button id="tabActions" role="tab" aria-selected="true" aria-controls="actionsView" type="button">Actions</button>
+            <button id="tabChat" role="tab" aria-selected="false" aria-controls="chatView" type="button">Chat</button>
+          </div>
+        </header>
+
+        <!-- Actions -->
+        <section id="actionsView" class="view" role="tabpanel" aria-labelledby="tabActions">
+          <div class="mic-area">
+            <button id="micBtn" class="mic" type="button" aria-label="Tap to speak">
+              <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4"/></svg>
+              <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+            <p id="micLabel" class="mic-label">Tap to speak · No memory saved</p>
+          </div>
+
+          <article id="responseCard" class="card response" aria-live="polite">
+            <p id="transcript" class="transcript" hidden></p>
+            <p id="intentSummary" class="intent" hidden></p>
+            <p id="responseText" class="response-text">Tap the button to set reminders, save notes, message, or open apps.</p>
+            <div id="safetyBlock" class="safety" hidden></div>
+            <div id="confirmRow" class="confirm-row" hidden>
+              <button type="button" class="pill danger" data-reply="yes">Yes, delete</button>
+              <button type="button" class="pill" data-reply="no">No</button>
+            </div>
+            <div id="actionCards" class="action-cards"></div>
+            <div id="newsBlock" class="news" hidden></div>
+            <div id="responseTools" class="tools" hidden>
+              <button id="playBtn" type="button" class="tool">Play</button>
+              <button id="copyBtn" type="button" class="tool">Copy</button>
+            </div>
+          </article>
+
+          <section class="card notes" aria-labelledby="notesTitle">
+            <div class="notes-head">
+              <h2 id="notesTitle">Saved notes</h2>
+              <span id="memoryLabel" class="muted small">Memory on · Saved locally</span>
+            </div>
+            <ul id="notesList" class="item-list"></ul>
+            <h3 class="sub">Reminders</h3>
+            <ul id="remindersList" class="item-list"></ul>
+          </section>
+        </section>
+
+        <!-- Chat -->
+        <section id="chatView" class="view" role="tabpanel" aria-labelledby="tabChat" hidden>
+          <div class="chat-head">
+            <span class="muted small" id="chatKeyNote"></span>
+            <button id="clearChatBtn" type="button" class="link">Clear</button>
+          </div>
+          <ol id="chatLog" class="chat-log" aria-live="polite"></ol>
+        </section>
+
+        <form id="composer" class="composer" autocomplete="off">
+          <label for="composerInput" class="sr-only">Command</label>
+          <input id="composerInput" type="text" maxlength="500" placeholder="Type a command…">
+          <button type="submit" aria-label="Send">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m0 0-6-6m6 6-6 6"/></svg>
+          </button>
+        </form>
+
+        <!-- Language sheet -->
+        <div id="languageSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="languageTitle" hidden>
+          <div class="sheet-card">
+            <div class="sheet-head">
+              <h2 id="languageTitle">Assistant language</h2>
+              <button type="button" class="link" data-close="languageSheet" id="languageClose">Close</button>
+            </div>
+            <div id="languageList" class="language-list"></div>
+          </div>
+        </div>
+
+        <!-- Snake -->
+        <div id="snakeSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="snakeTitle" hidden>
+          <div class="sheet-card snake">
+            <div class="sheet-head">
+              <h2 id="snakeTitle">Snake</h2>
+              <span class="muted small">Score <strong id="snakeScore">0</strong> · Best <strong id="snakeBest">0</strong></span>
+              <button type="button" class="link" data-close="snakeSheet">Close</button>
+            </div>
+            <canvas id="snakeCanvas" width="300" height="300" aria-label="Snake board"></canvas>
+            <div class="dpad">
+              <button type="button" data-dir="up" aria-label="Up">▲</button>
+              <button type="button" data-dir="left" aria-label="Left">◀</button>
+              <button type="button" data-dir="down" aria-label="Down">▼</button>
+              <button type="button" data-dir="right" aria-label="Right">▶</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="toast" class="toast" role="status" hidden></div>
+      </div>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

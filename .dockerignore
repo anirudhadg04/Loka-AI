@@ -1,3 +1,4 @@
+# Only server/, app/src/main/{kotlin,assets} and releases/ are copied into the image.
 .git
 .gradle
 .kotlin
@@ -5,13 +6,14 @@
 .vscode
 .worktrees
 **/build
+**/.gradle
 local.properties
 .env
 .env.*
 !.env.example
-.env.bak
 *.wav
-web
-docs
+*.pdf
 mdfiles
 tools
+docs
+app/src/test

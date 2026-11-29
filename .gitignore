@@ -11,3 +11,6 @@ local.properties
 !.env.example
 *.wav
 web/*.db
+
+# Web preview local data (notes/reminders when run without Docker)
+/data/
