@@ -25,7 +25,9 @@ data class UiNodeSummary(
     val bounds: ScreenBounds? = null,
     val region: String? = null,
     val inWebView: Boolean = false,
-    val parentText: String? = null
+    val parentText: String? = null,
+    /** Sanitized ancestor labels, resource IDs and widget types from root to parent. */
+    val hierarchyPath: String? = null
 )
 
 data class ScreenSnapshot(
@@ -40,7 +42,8 @@ data class ScreenSnapshot(
                 append(packageName).append('|')
                 nodes.forEach { node ->
                     append(node.id).append(':').append(node.resourceId.orEmpty()).append(':')
-                    append(node.parentText.orEmpty()).append(':').append(node.text).append(':').append(node.hint.orEmpty()).append(':')
+                    append(node.parentText.orEmpty()).append(':').append(node.hierarchyPath.orEmpty()).append(':')
+                    append(node.text).append(':').append(node.hint.orEmpty()).append(':')
                     append(node.role).append(':').append(node.clickable).append(':').append(node.editable).append(':')
                     append(node.scrollable).append(':').append(node.checked).append(':').append(node.selected).append(':').append(node.enabled).append(':')
                     append(node.bounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" }.orEmpty()).append('|')
@@ -164,6 +167,8 @@ object UiAutomationPolicy {
         if (!node.enabled) return "The selected control is disabled."
         return when (plan.actionType) {
             UiActionType.TYPE -> when {
+                isBlockedBrowserChromeInSiteSearch(goal, snapshot, node) ->
+                    "A website is already open; use the in-page search control instead of the browser toolbar."
                 !node.editable && !node.clickable -> "Text can only be entered into an editable or clickable search control."
                 plan.inputText.isNullOrEmpty() -> "The text entry is empty."
                 plan.inputText.length > MAX_INPUT_LENGTH -> "The text entry is too long."
@@ -173,6 +178,8 @@ object UiAutomationPolicy {
                 else -> null
             }
             UiActionType.CLICK, UiActionType.LONG_PRESS -> when {
+                isBlockedBrowserChromeInSiteSearch(goal, snapshot, node) ->
+                    "A website is already open; use the in-page search control instead of the browser toolbar."
                 isUserFinalAction(goal, plan, node) -> "The final send or submit control must be pressed by the user."
                 !node.clickable && node.bounds == null -> "The selected control cannot be clicked."
                 isPromptInjectionText(node) -> "Suspicious control text cannot be automated."
@@ -183,6 +190,22 @@ object UiAutomationPolicy {
             UiActionType.BACK, UiActionType.HOME, UiActionType.WAIT -> null
             UiActionType.NONE -> "The planner did not choose an executable action."
         }
+    }
+
+    private fun isBlockedBrowserChromeInSiteSearch(
+        goal: String,
+        snapshot: ScreenSnapshot,
+        node: UiNodeSummary
+    ): Boolean {
+        if (node.inWebView || snapshot.nodes.none { it.inWebView }) return false
+        val inSiteGoal = Regex(
+            "(?i)\\b(?:within|inside)\\b|\\bon\\s+[a-z0-9-]+\\.(?:com|org|in|net|io)\\b"
+        ).containsMatchIn(goal)
+        if (!inSiteGoal) return false
+        val resId = node.resourceId?.lowercase(Locale.ROOT).orEmpty()
+        return resId in setOf(
+            "search_accelerator", "url_bar", "location_bar", "omnibox", "search_box", "toolbar_search"
+        )
     }
 
     private fun isPromptInjectionText(node: UiNodeSummary): Boolean {
@@ -277,6 +300,106 @@ object UiAutomationPolicy {
         "packageinstaller", "permissioncontroller", "vending.billing", "wallet", "upi", "gpay", "phonepe", "paytm", "bhim",
         "bank", "authenticator", "keepass", "bitwarden", "1password", "lastpass", "dashlane", "nordpass", "protonpass", "keeper", "enpass", "credential"
     )
+}
+
+/** Deterministic guard and ranker for search targets when a browser exposes both toolbar and page controls. */
+object UiTargetGrounding {
+    const val MIN_PAGE_SEARCH_SCORE = 5
+    private val searchGoal = Regex("(?i)\\b(search|look\\s+up|lookup|find)\\b")
+    private val explicitSiteContext = Regex(
+        "(?i)\\b(?:inside|within|on|in)\\s+(?:the\\s+)?[\\p{L}\\p{N}.-]+|" +
+            "\\bsearch\\s+[\\p{L}\\p{N}.-]+\\s+for\\b|\\bsearch\\s+this\\s+page\\b|" +
+            "\\bopen\\s+[\\p{L}\\p{N}.-]+\\s+(?:and|then)\\s+search\\b"
+    )
+    private val searchLabel = Regex("(?i)\\b(search|query|find)\\b")
+    private val chromeMarker = Regex("(?i)\\b(address|omnibox|toolbar|browser\\s+bar|navigation\\s+bar|url\\s+bar|tab\\s+strip)\\b")
+    private val pageMarker = Regex("(?i)\\b(webview|web\\s*area|web\\s*content|document|page\\s+content)\\b")
+    private val browserControlMarker = Regex("(?i)\\b(bookmarks?|tabs?|reload|refresh|forward|browser\\s+home|browser\\s+menu)\\b")
+
+    /**
+     * Corrects only a high-confidence browser chrome/page-search collision. If page candidates tie,
+     * stop for clarification rather than clicking an arbitrary field.
+     */
+    fun ground(plan: UiStepPlan, goal: String, snapshot: ScreenSnapshot): UiStepPlan {
+        if (plan.actionType !in setOf(UiActionType.TYPE, UiActionType.CLICK) ||
+            !searchGoal.containsMatchIn(goal) || !explicitSiteContext.containsMatchIn(goal)
+        ) return plan
+        val selected = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } } ?: return plan
+        if (!isBrowserChrome(selected, snapshot)) return plan
+
+        val candidates = snapshot.nodes.asSequence()
+            .filter { it.enabled && (it.editable || it.clickable) && !it.password }
+            .filterNot { isBrowserChrome(it, snapshot) }
+            .mapNotNull { node ->
+                val score = pageSearchScore(node)
+                if (score >= MIN_PAGE_SEARCH_SCORE) node to score else null
+            }
+            .sortedByDescending { it.second }
+            .toList()
+        val best = candidates.firstOrNull() ?: return plan
+        if (candidates.getOrNull(1)?.second == best.second) {
+            return plan.copy(
+                status = UiPlanStatus.STUCK,
+                actionType = UiActionType.NONE,
+                nodeId = null,
+                inputText = null,
+                reason = "Multiple page search controls are equally likely; ask the user to choose."
+            )
+        }
+        val target = best.first
+        return plan.copy(
+            actionType = if (target.editable) UiActionType.TYPE else UiActionType.CLICK,
+            nodeId = target.id,
+            inputText = if (target.editable) plan.inputText?.takeIf(String::isNotBlank) ?: queryFromGoal(goal) else null,
+            submit = target.editable && plan.submit,
+            reason = "Grounded the request in the page search control, outside browser chrome."
+        )
+    }
+
+    fun pageSearchScore(node: UiNodeSummary): Int {
+        val label = nodeContext(node)
+        var score = 0
+        if (searchLabel.containsMatchIn(label)) score += 3
+        // Site search is often an icon button that opens an editable field on the next screen.
+        // Give an actionable Search control enough weight even when the browser omits WebView metadata.
+        if (node.clickable) score += 2
+        if (node.editable) score += 2
+        if (node.role.contains("edit", true) || node.role.contains("search", true)) score += 1
+        if (node.inWebView || pageMarker.containsMatchIn(node.hierarchyPath.orEmpty())) score += 3
+        if (node.bounds?.let { it.right > it.left && it.bottom > it.top } == true) score++
+        return score
+    }
+
+    fun isBrowserChrome(node: UiNodeSummary, snapshot: ScreenSnapshot? = null): Boolean {
+        if (chromeMarker.containsMatchIn(nodeContext(node))) return true
+        // Some browsers expose toolbar EditTexts with no useful label or resource ID. Infer chrome
+        // only when this is a browser-like foreground package and the same tree exposes page content.
+        val packageLooksBrowser = snapshot?.packageName?.let {
+            Regex("(?i)(browser|chrome|firefox|opera|samsunginternet|\\.emmx|\\.sbrowser)").containsMatchIn(it)
+        } == true
+        val hasPageContent = snapshot?.nodes?.any {
+            it.inWebView || pageMarker.containsMatchIn(it.hierarchyPath.orEmpty())
+        } == true
+        val bottomBrowserControls = snapshot?.nodes?.count { candidate ->
+            candidate.id != node.id && browserControlMarker.containsMatchIn(nodeContext(candidate))
+        } ?: 0
+        val belongsToBrowserBottomControls = packageLooksBrowser && node.region == "bottom" &&
+            bottomBrowserControls >= 2 && !node.inWebView
+        if (belongsToBrowserBottomControls) return true
+        return packageLooksBrowser && hasPageContent && !node.inWebView &&
+            (node.editable || node.role.contains("edit", true))
+    }
+
+    private fun nodeContext(node: UiNodeSummary): String = listOfNotNull(
+        node.text, node.hint, node.resourceId, node.parentText, node.hierarchyPath, node.role
+    ).joinToString(" ")
+
+    private fun queryFromGoal(goal: String): String? {
+        val match = Regex("(?i)\\bsearch\\s+(?:inside|within|on|in)\\s+[^,.;]+?\\s+for\\s+(.+)$").find(goal)
+            ?: Regex("(?i)\\bsearch\\s+[\\p{L}\\p{N}.-]+\\s+for\\s+(.+)$").find(goal)
+            ?: Regex("(?i)\\bsearch\\s+for\\s+(.+)$").find(goal)
+        return match?.groupValues?.getOrNull(1)?.trim()?.trimEnd('.', '!', '?')?.takeIf(String::isNotBlank)
+    }
 }
 
 /** Per-run guard against cycles and unbounded planner calls, with backtracking memory. */

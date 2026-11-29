@@ -12,7 +12,7 @@ import android.speech.SpeechRecognizer
 import org.loka.lite.BuildConfig
 import java.util.concurrent.Executors
 
-/** Push-to-talk transcription using Loka AI Saaras v4 as the only speech recognizer. */
+/** Push-to-talk transcription using Loka AI (Gemini) with Android SpeechRecognizer fallback. */
 class SpeechToTextManager(
     private val context: Context,
     private val onPartialTranscript: (String) -> Unit,
@@ -22,21 +22,21 @@ class SpeechToTextManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val wavRecorder = WavAudioRecorder(context.cacheDir)
-    private val sarvamClient = BuildConfig.SARVAM_API_KEY
+    private val geminiClient = BuildConfig.GEMINI_API_KEY
         .takeIf(String::isNotBlank)
-        ?.let(::SarvamSpeechClient)
+        ?.let(::GeminiSpeechClient)
 
     private var awaitingResult = false
     private var activeRecording = false
-    private var activeSarvamSession = false
+    private var activeCloudSession = false
     private var activePreferredLanguageCode: String? = null
     private var recognizer: SpeechRecognizer? = null
 
-    fun isAvailable(): Boolean = sarvamClient != null || SpeechRecognizer.isRecognitionAvailable(context)
+    fun isAvailable(): Boolean = geminiClient != null || SpeechRecognizer.isRecognitionAvailable(context)
 
     fun describeAvailability(): String = if (isAvailable()) {
-        if (sarvamClient != null) "Loka AI Saaras v4 · Android offline fallback"
-        else "Sarvam API key missing · Android offline fallback"
+        if (geminiClient != null) "Loka AI (Gemini) · Android offline fallback"
+        else "Gemini API key missing · Android offline fallback"
     } else {
         "Speech recognition is unavailable on this device"
     }
@@ -50,13 +50,9 @@ class SpeechToTextManager(
             return
         }
 
-        val client = sarvamClient
+        val client = geminiClient
         if (client == null) {
-            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
-            return
-        }
-        if (!isOnline) {
-            onRecognitionError("Loka AI needs an internet connection. Reconnect and try again.")
+            startAndroidRecognizer(preferOffline = false, preferredLanguageCode = preferredLanguageCode)
             return
         }
         if (!wavRecorder.start()) {
@@ -65,7 +61,7 @@ class SpeechToTextManager(
         }
 
         activeRecording = true
-        activeSarvamSession = true
+        activeCloudSession = true
         awaitingResult = true
         onPartialTranscript("Listening for Loka AI…")
     }
@@ -73,7 +69,7 @@ class SpeechToTextManager(
     fun stopListening() {
         if (!awaitingResult) return
 
-        if (!activeSarvamSession) {
+        if (!activeCloudSession) {
             try {
                 recognizer?.stopListening()
             } catch (_: Exception) {
@@ -85,7 +81,7 @@ class SpeechToTextManager(
         if (!activeRecording) return
 
         activeRecording = false
-        activeSarvamSession = false
+        activeCloudSession = false
         val wavFile = wavRecorder.stopAndWriteWav()
         if (wavFile == null) {
             awaitingResult = false
@@ -93,11 +89,11 @@ class SpeechToTextManager(
             return
         }
 
-        val client = sarvamClient
+        val client = geminiClient
         if (client == null) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
+            onRecognitionError("Loka AI is not configured. Add GEMINI_API_KEY and rebuild the app.")
             return
         }
 
@@ -134,7 +130,7 @@ class SpeechToTextManager(
     fun destroy() {
         awaitingResult = false
         activeRecording = false
-        activeSarvamSession = false
+        activeCloudSession = false
         wavRecorder.cancel()
         networkExecutor.shutdownNow()
         try {
@@ -164,7 +160,7 @@ class SpeechToTextManager(
 
             awaitingResult = true
             activeRecording = false
-            activeSarvamSession = false
+            activeCloudSession = false
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: "en-IN"

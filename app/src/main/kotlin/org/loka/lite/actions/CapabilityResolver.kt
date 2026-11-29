@@ -582,6 +582,14 @@ class CapabilityResolver {
         fun matchInstalledApp(appQuery: String, profile: DeviceProfile): InstalledAppEntry? {
             val normalizedQuery = normalizeCompact(appQuery)
             if (normalizedQuery.isEmpty()) return null
+            if (normalizedQuery in setOf("browser", "internet", "web")) {
+                // A generic browser request is a capability request; labels such as "Internet"
+                // are common on OEM devices and need not contain the word "browser".
+                return profile.installedApps
+                    .filter { it.supportsLaunch && it.supportsWebUrls }
+                    .sortedWith(compareByDescending<InstalledAppEntry> { it.isSystemApp }.thenBy { it.appName.length })
+                    .firstOrNull()
+            }
             val candidates = appSearchCandidates(normalizedQuery)
             return profile.installedApps
                 .mapNotNull { entry ->

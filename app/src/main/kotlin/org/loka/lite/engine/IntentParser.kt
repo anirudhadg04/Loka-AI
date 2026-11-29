@@ -100,6 +100,23 @@ class IntentParser(
         if (trimmed.isEmpty()) return listOf(parse(trimmed, languageMix))
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return listOf(it) }
+        parseWebsiteNavigation(trimmed)?.let { return listOf(it) }
+
+        // Preserve two bare app destinations as separate actions ("open YouTube and Gmail")
+        // while leaving verb-led workflows such as "open YouTube and search for Minecraft" intact.
+        val appList = Regex(
+            "(?is)^\\s*(?:please\\s+)?(?:open|launch|start)\\s+(?<first>[\\p{L}\\p{N}][\\p{L}\\p{N} .&'-]{1,40}?)\\s+(?:and|,|then)\\s+(?<second>[\\p{L}\\p{N}][\\p{L}\\p{N} .&'-]{1,40}?)\\s*[.!?]*\\s*$"
+        ).matchEntire(trimmed)
+        if (appList != null) {
+            val first = appList.groups["first"]?.value?.trim().orEmpty()
+            val second = appList.groups["second"]?.value?.trim().orEmpty()
+            val secondLooksLikeOperation = uiGoalCueRegex.containsMatchIn(second) ||
+                openAppCueRegex.containsMatchIn(second) || reminderCueRegex.containsMatchIn(second) ||
+                noteCueRegex.containsMatchIn(second) || newsCueRegex.containsMatchIn(second)
+            if (first.isNotEmpty() && second.isNotEmpty() && !secondLooksLikeOperation) {
+                return listOf(parseOpenApp("open $first", languageMix), parseOpenApp("open $second", languageMix))
+            }
+        }
         val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
         if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
                 appSearch.appQuery.contains("play store", ignoreCase = true))) return listOf(appSearch)
@@ -126,6 +143,7 @@ class IntentParser(
         }
 
         parseWhatsAppMessage(trimmed, languageMix)?.let { return it }
+        parseWebsiteNavigation(trimmed)?.let { return it }
         val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
         if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
                 appSearch.appQuery.contains("play store", ignoreCase = true))) return appSearch
@@ -217,6 +235,17 @@ class IntentParser(
             return LokaIntent.SearchInApp(appQuery = canonicalApp, query = query)
         }
         return null
+    }
+
+    /** Route explicit domain navigation to the generic browser capability, not an app named after the host. */
+    private fun parseWebsiteNavigation(text: String): LokaIntent.UiAutomate? {
+        val match = Regex(
+            "(?is)^\\s*(?:(?:please\\s+)?(?:visit|go\\s+to|navigate\\s+to|open)\\s+)?" +
+                "(?<url>(?:https?://)?(?:www\\.)?[\\p{L}\\p{N}][\\p{L}\\p{N}-]*(?:\\.[\\p{L}\\p{N}-]+)+(?:/[^\\s]*)?)\\s*[.!?]*\\s*$"
+        ).matchEntire(text) ?: return null
+        val url = match.groups["url"]?.value?.trim()?.trimEnd('.', '!', '?').orEmpty()
+        if (url.isBlank()) return null
+        return LokaIntent.UiAutomate("browser", "navigate to $url")
     }
 
     private fun isMultiStepInAppWorkflow(text: String): Boolean =
