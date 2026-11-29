@@ -63,10 +63,11 @@ class DynamicNluRouter(
                 .copy(originalText = localResult.originalText)
         }.getOrElse { return localResult }
 
-        return sanitizeLanguageConsistency(
-            preserveExplicitReminderTime(remoteResult, localResult.originalText),
-            localResult
-        )
+        val remoteWithLocalTime = preserveExplicitReminderTime(remoteResult, localResult.originalText)
+        val localHasReminder = localResult.intents.any { it is LokaIntent.CreateReminder }
+        val remoteHasReminder = remoteWithLocalTime.intents.any { it is LokaIntent.CreateReminder }
+        val resolved = if (localHasReminder && !remoteHasReminder) localResult else remoteWithLocalTime
+        return sanitizeLanguageConsistency(resolved, localResult)
     }
 
     /** Keep spoken wall-clock times in the device's timezone when the remote model supplies a bad offset. */
