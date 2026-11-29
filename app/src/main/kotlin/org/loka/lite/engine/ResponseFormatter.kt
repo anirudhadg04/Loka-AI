@@ -3,6 +3,7 @@ package org.loka.lite.engine
 import org.loka.lite.news.NewsItem
 import org.loka.lite.speech.AssistantLanguage
 import org.loka.lite.speech.AssistantReplyStrings
+import org.loka.lite.speech.SnakeGameStrings
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -51,6 +52,7 @@ class ResponseFormatter(
         is LokaIntent.DeleteNote -> confirmDeletePrompt(intent, languageMix)
         is LokaIntent.DeleteReminder -> confirmDeletePrompt(intent, languageMix)
         is LokaIntent.OpenApp -> formatOpenApp(intent, languageMix)
+        LokaIntent.OpenSnakeGame -> SnakeGameStrings.forLanguage(AssistantLanguage.ENGLISH).opened
         is LokaIntent.SearchInApp -> formatAppSearch(intent, languageMix)
         is LokaIntent.UiAutomate -> formatUiAutomate(intent, languageMix)
         is LokaIntent.SendWhatsAppMessage -> formatWhatsAppMessage(intent, languageMix)
@@ -80,6 +82,7 @@ class ResponseFormatter(
                 "target" to localizedDeleteTarget(intent, language)
             )
             is LokaIntent.OpenApp -> renderReplyTemplate(copy.openingApp, "app" to intent.appQuery)
+            LokaIntent.OpenSnakeGame -> SnakeGameStrings.forLanguage(language).opened
             is LokaIntent.SearchInApp -> renderReplyTemplate(
                 copy.searchingApp,
                 "query" to intent.query,
