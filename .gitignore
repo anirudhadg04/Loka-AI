@@ -8,3 +8,4 @@ local.properties
 .idea/gradle.xml
 .env
 *.wav
+web/*.db
