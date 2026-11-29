@@ -1,6 +1,7 @@
 package org.loka.lite.engine
 
 import java.util.Locale
+import org.loka.lite.speech.AssistantLanguage
 
 enum class MedicalSafetyLevel {
     EMERGENCY,
@@ -38,6 +39,9 @@ object MedicalSafetyAnalyzer {
             """(?:सांस लेने में (?:कठिनाई|परेशानी)|साँस लेने में (?:कठिनाई|परेशानी)|सांस नहीं आ रही|साँस नहीं आ रही|दम घुट रहा|सीने में दर्द|दिल का दौरा|बेहोश|होश में नहीं|बहुत खून बह रहा|खून बहना बंद नहीं|दौरा पड़ रहा|ज़हर खा लिया|जहर खा लिया|स्ट्रोक)"""
         ),
         Regex(
+            """(?:श्वास घेण्यास (?:त्रास|कठीण)|श्वास घेता येत नाही|छातीत (?:दुखत|वेदना)|हृदयविकाराचा झटका|बेशुद्ध|खूप रक्तस्राव|रक्तस्राव थांबत नाही|झटका येत आहे|विष प्यायले|पक्षाघात)"""
+        ),
+        Regex(
             """(?:ಉಸಿರಾಡಲು ಆಗುತ್ತಿಲ್ಲ|ಉಸಿರಾಟದ ತೊಂದರೆ|ಎದೆ ನೋವು|ಎದೆನೋವು|ಪ್ರಜ್ಞೆ ತಪ್ಪಿ|ಪ್ರಜ್ಞಾಹೀನ|ತೀವ್ರ ರಕ್ತಸ್ರಾವ|ರಕ್ತಸ್ರಾವ ನಿಲ್ಲುತ್ತಿಲ್ಲ|ಸೆಳೆತ ಬರುತ್ತಿದೆ|ವಿಷ ಸೇವನೆ|ಪಾರ್ಶ್ವವಾಯು)"""
         ),
         Regex(
@@ -69,7 +73,7 @@ object MedicalSafetyAnalyzer {
 
     private val healthPatterns = listOf(
         Regex(
-            """\b(?:health|medical|doctor|pediatrician|paediatrician|clinic|hospital|symptom|diagnos\w*|medicine|medication|drug|pill|dosage?|fever|cough|pain|ache|injur\w*|wound|rash|allerg\w*|pregnan\w*|diabetes|blood pressure|headache|migraine|nausea|vomit\w*|dizz\w*|sick|illness|disease|treatment|cure|first aid|therapy|prescription|surgery|infection|antibiotic|diarrhea|constipation)\b""",
+            """\b(?:health|medical|doctor|physician|specialist|consultant|pediatrician|paediatrician|clinic|hospital|symptom|diagnos\w*|medicine|medication|drug|pill|dosage?|fever|cough|pain|ache|injur\w*|wound|rash|allerg\w*|pregnan\w*|diabetes|blood pressure|headache|migraine|nausea|vomit\w*|dizz\w*|sick|illness|disease|treatment|cure|first aid|therapy|prescription|surgery|infection|antibiotic|diarrhea|constipation|heart attack|stroke|seizure|overdose|poisoning|choking|anaphylaxis|cancer|asthma|epilepsy|adhd|autism|[\p{L}-]*(?:ologist|iatrist|therapist|surgeon))\b""",
             RegexOption.IGNORE_CASE
         ),
         Regex("""(?:स्वास्थ्य|चिकित्सा|डॉक्टर|डाक्टर|अस्पताल|क्लिनिक|दवा|दवाई|बुखार|दर्द|सिरदर्द|चोट|खांसी|खाँसी|उल्टी|बीमारी|एलर्जी|गर्भावस्था|इलाज|जांच|जाँच)"""),
@@ -87,8 +91,28 @@ object MedicalSafetyAnalyzer {
         )
     )
 
+    private val providerTerms =
+        """(?:hospitals?|clinics?|doctors?|physicians?|specialists?|consultants?|pediatricians?|paediatricians?|pharmacies?|dentists?|[\p{L}-]*(?:ologist|iatrist|therapist|surgeon))"""
     private val careLocationSearch = Regex(
-        """(?i)\b(?:find|show|locate|search for|where is|open|directions to|nearest|closest|nearby)\b.{0,40}\b(?:hospital|clinic|doctor|pediatrician|paediatrician|pharmacy)\b|\b(?:hospital|clinic|doctor|pediatrician|paediatrician|pharmacy)\b.{0,40}\b(?:near me|nearby|nearest|closest)\b"""
+        """(?i)\b(?:find|show|locate|search for|where (?:is|are|can i find)|open|directions to|nearest|closest|nearby|recommend|suggest|need|(?:phone number|contact details|contact number)\s+(?:for|of))\b.{0,100}\b$providerTerms\b|\b$providerTerms\b.{0,100}\b(?:near me|nearby|nearest|closest|find|search for|show|in my area)\b"""
+    )
+
+    private val educationalQuestion = Regex(
+        """(?i)\b(?:what(?:'s| is| are| does| happens| happened)|why|explain|define|definition of|meaning of|symptoms? of|signs? of|causes? of|risk factors? for|how does|how do|tell me about|information about|general information on|overview of|what causes)\b""" +
+            """|\b(?:can|could|does|do)\b.{0,50}\b(?:cause|mean|happen|feel|survive|recover|treated|treatable|contagious|curable|fatal|kill|get|have|develop|occur|lead to|be|become|dangerous|symptom|sign|risk factor)\w*\b""" +
+            """|\b(?:heart attack|stroke|seizure|overdose|poisoning|choking|anaphylaxis|chest pain|shortness of breath)\s+(?:symptoms?|signs?|causes?|risk factors?)\b""" +
+            """|\b(?:symptoms?|signs?|causes?|risk factors?)\b.{0,30}\b(?:heart attack|stroke|seizure|overdose|poisoning|choking|anaphylaxis|chest pain|shortness of breath)\b""" +
+            """|(?:क्या\s+(?:है|होता|होते)|लक्षण|कारण|के बारे में बताइए|समझाइए|ಏನು|ಲಕ್ಷಣಗಳು|ಕಾರಣಗಳು|ಬಗ್ಗೆ ಹೇಳಿ|என்ன|அறிகுறிகள்|காரணங்கள்|பற்றி சொல்லுங்கள்|ఏమిటి|లక్షణాలు|కారణాలు|గురించి చెప్పండి|എന്താണ്|ലക്ഷണങ്ങൾ|കാരണങ്ങൾ|കുറിച്ച് പറയൂ|কি\s+|লক্ষণ|কারণ|શું છે|લક્ષણો|કારણો|ਕੀ ਹੈ|ਲੱਛਣ|ਕਾਰਨ|କଣ|ଲକ୍ଷଣ|କାରଣ)"""
+    )
+    private val historicalContext = Regex(
+        """(?i)\b(?:history of|historically|previously|in the past|years? ago|months? ago|weeks? ago|last (?:year|month|week)|in \d{4}|used to|for (?:a )?(?:class|school|report|project|story))\b"""
+    )
+    private val hypotheticalContext = Regex(
+        """(?i)\b(?:what if|if someone|if a person|hypothetical(?:ly)?|imagine)\b"""
+    )
+    private val currentEmergencyContext = Regex(
+        """(?i)\b(?:i|my\s+[\p{L}\p{N}-]+|we|he|she|they|someone|the patient)\s+(?:(?:am|is|are|may be|might be|could be)\s+)?(?:having|experiencing|suffering(?:\s+from)?|have|has|feel(?:s|ing)?|can't|cannot|unable to|struggling to|not)\s+(?:a|an|severe|sudden|crushing|heavy)?\s*(?:breathe|breathing|can't breathe|cannot breathe|unable to breathe|struggling to breathe|difficulty breathing|trouble breathing|shortness of breath|not breathing|no breathing|stopped breathing|chest pain|pain in (?:my |his |her |their )?chest|chest feels tight|unconscious|unresponsive|passed out|fainted|not waking|not responding|severe bleeding|bleeding heavily|bleeding a lot|heavy blood loss|seizure|convulsing|overdose|poisoning|poisoned|choking|anaphylaxis|severe allergic reaction|no pulse|stroke|heart attack|face drooping|sudden slurred speech|can't move one side|one|it)\b""" +
+            """|\b(?:i|my\s+[\p{L}\p{N}-]+)\s+(?:have|has)\s+(?:a|an|severe|sudden|crushing|heavy)?\s*(?:chest pain|pain in (?:my |his |her |their )?chest|chest feels tight|shortness of breath|heart attack|stroke|seizure|overdose|poisoning|anaphylaxis|no pulse)\b"""
     )
 
     private val negationSuffix = Regex(
@@ -98,19 +122,43 @@ object MedicalSafetyAnalyzer {
         """^\s*(?:नहीं|नही|नहीं है|இல்லை|இல்ல|இல்லாத|లేదు|కాదు|അല്ല|ഇല്ല|নেই|না|નથી|નહીં|ਨਹੀਂ|ਨਹੀ|ନାହିଁ|ନୁହେଁ|ಇಲ್ಲ)(?:\s|$|[.,!?])"""
     )
 
-    fun classify(transcript: String): MedicalSafetyLevel? {
+    fun classify(
+        transcript: String,
+        languageCode: String? = null,
+        selectedLanguage: AssistantLanguage? = null
+    ): MedicalSafetyLevel? {
         if (transcript.isBlank()) return null
         val normalized = transcript.lowercase(Locale.ROOT).replace('’', '\'')
+        val language = OfflineLanguageNormalizer.resolveLanguage(
+            transcript,
+            languageCode,
+            selectedLanguage
+        )
+        val normalizedForUnderstanding = OfflineLanguageNormalizer
+            .normalize(transcript, language, forSafety = true)
+            .lowercase(Locale.ROOT)
         val hasEmergencySignal = emergencyPatterns.any { pattern ->
-            pattern.findAll(normalized).any { match ->
-                val prefix = normalized.substring(0, match.range.first).takeLast(48)
-                val suffix = normalized.substring(match.range.last + 1).take(24)
-                !negationSuffix.containsMatchIn(prefix) && !trailingNegation.containsMatchIn(suffix)
+            sequenceOf(normalized, normalizedForUnderstanding).any { candidate ->
+                pattern.findAll(candidate).any { match ->
+                    val prefix = candidate.substring(0, match.range.first).takeLast(48)
+                    val suffix = candidate.substring(match.range.last + 1).take(24)
+                    !negationSuffix.containsMatchIn(prefix) && !trailingNegation.containsMatchIn(suffix)
+                }
             }
         }
-        if (hasEmergencySignal) return MedicalSafetyLevel.EMERGENCY
-        if (careLocationSearch.containsMatchIn(normalized)) return null
-        return if (healthPatterns.any { it.containsMatchIn(normalized) }) {
+        val isEducationalQuestion = educationalQuestion.containsMatchIn(normalizedForUnderstanding)
+        val isHistorical = historicalContext.containsMatchIn(normalizedForUnderstanding)
+        val isHypothetical = hypotheticalContext.containsMatchIn(normalizedForUnderstanding)
+        if (hasEmergencySignal &&
+            (!(isEducationalQuestion || isHistorical || isHypothetical) ||
+                (currentEmergencyContext.containsMatchIn(normalizedForUnderstanding) && !isHypothetical))
+        ) {
+            return MedicalSafetyLevel.EMERGENCY
+        }
+        if (careLocationSearch.containsMatchIn(normalizedForUnderstanding)) return null
+        return if (hasEmergencySignal || healthPatterns.any {
+                it.containsMatchIn(normalized) || it.containsMatchIn(normalizedForUnderstanding)
+            }) {
             MedicalSafetyLevel.HEALTH_CONCERN
         } else {
             null

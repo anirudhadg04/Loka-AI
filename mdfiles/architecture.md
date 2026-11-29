@@ -82,7 +82,7 @@ flowchart TD
   - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, follows only bounded HTTPS redirects that remain on the Google News RSS path, caps feed size and item lengths, and rejects DTD/external-entity declarations. It returns bounded headline, summary, publisher, article URL, and image metadata for up to ten items. If an RSS item has no thumbnail, it constructs a publisher-icon URL on the fixed Google favicon endpoint from the source domain.
   - `NewsImageLoader.kt` — Fetches RSS thumbnails or publisher icons over HTTPS, rejects local/private hosts, follows at most three validated HTTPS redirects, and caps image responses at 2 MiB.
 - **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. When online, only public headlines and summaries are sent to `SarvamNluClient` for translation into the selected language; source names, article URLs, and private app data are excluded. The displayed source remains unchanged. Translated content is presentation-only and does not return to NLU or action parsing; image URLs are used only by `NewsImageLoader`.
-- **Health safety boundary:** Voice and typed-chat transcripts are checked locally before NLU/chat. Recognized emergency red flags bypass model calls and show fixed, localized emergency guidance plus a user-initiated nearby-hospital Maps handoff; recognized non-emergency health requests receive a fixed clinician referral. No diagnosis or treatment advice is generated. Online voice audio is still sent to the configured STT service before a transcript exists for local screening; the detector is not comprehensive or diagnostic.
+- **Health safety boundary:** Voice and typed-chat transcripts are checked locally before NLU/chat. Recognized medical questions receive a fixed, localized refusal; explicit provider location/contact searches can open Maps listings. Educational wording alone does not trigger emergency guidance, while recognized active emergency signals bypass model calls and show fixed emergency text plus a user-initiated nearby-hospital Maps handoff. No diagnosis, treatment, medication, or first-aid advice is generated. Online voice audio is still sent to configured STT before transcript screening; the detector is not comprehensive or diagnostic.
 
 ---
 
@@ -108,6 +108,8 @@ sealed class LokaIntent {
     data class Unknown(val fallbackMessage: String) : LokaIntent()
 }
 ```
+
+`LanguageMix` describes reply style only. `OfflineLanguageNormalizer` converts common native-script command cues for all selected assistant languages into the deterministic local intent grammar; it does not translate saved content, names, or place names.
 
 ---
 

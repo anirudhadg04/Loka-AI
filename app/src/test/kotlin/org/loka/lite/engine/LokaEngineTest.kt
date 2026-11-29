@@ -86,6 +86,132 @@ class LokaEngineTest {
     }
 
     @Test
+    fun offlineNoteGrammarCoversAllSupportedAssistantLanguages() {
+        val commands = listOf(
+            Triple(AssistantLanguage.ENGLISH, "Remember buy milk", "Buy milk"),
+            Triple(AssistantLanguage.HINDI, "नोट लिखो दूध और ब्रेड", "दूध और ब्रेड"),
+            Triple(AssistantLanguage.BENGALI, "নোট লিখুন দুধ এবং রুটি", "দুধ এবং রুটি"),
+            Triple(AssistantLanguage.GUJARATI, "નોંધ લખો દૂધ અને રોટલી", "દૂધ અને રોટલી"),
+            Triple(AssistantLanguage.KANNADA, "ನೋಟ್ ಬರೆಯಿರಿ ಹಾಲು ಮತ್ತು ರೊಟ್ಟಿ", "ಹಾಲು ಮತ್ತು ರೊಟ್ಟಿ"),
+            Triple(AssistantLanguage.MALAYALAM, "കുറിപ്പ് എഴുതൂ പാൽ വാങ്ങുക", "പാൽ വാങ്ങുക"),
+            Triple(AssistantLanguage.MARATHI, "नोंद लिहा दूध आणि भाकरी", "दूध आणि भाकरी"),
+            Triple(AssistantLanguage.ODIA, "ନୋଟ୍ ଲେଖନ୍ତୁ କ୍ଷୀର କିଣନ୍ତୁ", "କ୍ଷୀର କିଣନ୍ତୁ"),
+            Triple(AssistantLanguage.PUNJABI, "ਨੋਟ ਲਿਖੋ ਦੁੱਧ ਅਤੇ ਰੋਟੀ", "ਦੁੱਧ ਅਤੇ ਰੋਟੀ"),
+            Triple(AssistantLanguage.TAMIL, "குறிப்பு எழுது பால் வாங்கு", "பால் வாங்கு"),
+            Triple(AssistantLanguage.TELUGU, "నోట్ రాయండి పాలు కొనండి", "పాలు కొనండి")
+        )
+
+        commands.forEach { (language, command, expectedContent) ->
+            val languagePipeline = LokaPipeline(
+                clock = fixedClock,
+                zoneId = zoneId,
+                assistantLanguageProvider = { language }
+            )
+            val result = languagePipeline.process(command, language.code)
+            assertEquals(
+                "Failed to parse note command for ${language.name}",
+                LokaIntent.SaveNote(expectedContent),
+                result.intent
+            )
+        }
+    }
+
+    @Test
+    fun offlineClockQuestionsAreRecognizedInAllSupportedLanguages() {
+        val questions = listOf(
+            AssistantLanguage.ENGLISH to "time",
+            AssistantLanguage.HINDI to "अभी समय क्या है",
+            AssistantLanguage.BENGALI to "এখন সময় কত",
+            AssistantLanguage.GUJARATI to "અત્યારે કેટલા વાગ્યા છે",
+            AssistantLanguage.KANNADA to "ಈಗ ಸಮಯ ಎಷ್ಟು",
+            AssistantLanguage.MALAYALAM to "ഇപ്പോൾ സമയം എത്രയാണ്",
+            AssistantLanguage.MARATHI to "आत्ता किती वाजले आहेत",
+            AssistantLanguage.ODIA to "ଏବେ ସମୟ କେତେ",
+            AssistantLanguage.PUNJABI to "ਹੁਣ ਸਮਾਂ ਕੀ ਹੈ",
+            AssistantLanguage.TAMIL to "இப்போது மணி என்ன",
+            AssistantLanguage.TELUGU to "ఇప్పుడు సమయం ఎంత"
+        )
+
+        questions.forEach { (language, question) ->
+            val languagePipeline = LokaPipeline(
+                clock = fixedClock,
+                zoneId = zoneId,
+                assistantLanguageProvider = { language }
+            )
+            val result = languagePipeline.process(question, language.code)
+            assertTrue(
+                "Failed to parse clock question for ${language.name}",
+                result.intent is LokaIntent.DirectAnswer
+            )
+        }
+    }
+
+    @Test
+    fun offlineReminderGrammarRecognizesLocalizedReminderAndDateCues() {
+        val commands = listOf(
+            AssistantLanguage.HINDI to "रिमाइंडर लगाओ कल 10 AM माँ को कॉल",
+            AssistantLanguage.BENGALI to "রিমাইন্ডার দিন আগামীকাল 10 AM মাকে ফোন",
+            AssistantLanguage.GUJARATI to "રિમાઇન્ડર સેટ કરો કાલે 10 AM મમ્મીને ફોન",
+            AssistantLanguage.KANNADA to "ರಿಮೈಂಡರ್ ಸೆಟ್ ಮಾಡಿ ನಾಳೆ 10 AM ಅಮ್ಮಗೆ ಕರೆ",
+            AssistantLanguage.MALAYALAM to "റിമൈൻഡർ സെറ്റ് ചെയ്യൂ നാളെ 10 AM അമ്മയെ വിളിക്കുക",
+            AssistantLanguage.MARATHI to "रिमाइंडर सेट करा उद्या 10 AM आईला फोन",
+            AssistantLanguage.ODIA to "ରିମାଇଣ୍ଡର ସେଟ୍ କରନ୍ତୁ ଆସନ୍ତାକାଲି 10 AM ମାଙ୍କୁ ଫୋନ୍",
+            AssistantLanguage.PUNJABI to "ਰਿਮਾਈਂਡਰ ਸੈੱਟ ਕਰੋ ਕੱਲ੍ਹ 10 AM ਮਾਂ ਨੂੰ ਫੋਨ",
+            AssistantLanguage.TAMIL to "நினைவூட்டல் அமை நாளை 10 AM அம்மாவுக்கு அழை",
+            AssistantLanguage.TELUGU to "రిమైండర్ సెట్ చేయండి రేపు 10 AM అమ్మకు కాల్"
+        )
+        val tomorrowAtTen = fixedNow.toLocalDate()
+            .plusDays(1)
+            .atTime(10, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+
+        commands.forEach { (language, command) ->
+            val languagePipeline = LokaPipeline(
+                clock = fixedClock,
+                zoneId = zoneId,
+                assistantLanguageProvider = { language }
+            )
+            val intent = languagePipeline.process(command, language.code).intent
+            assertTrue(
+                "Failed to parse reminder command for ${language.name}: $command",
+                intent is LokaIntent.CreateReminder
+            )
+            assertEquals(tomorrowAtTen, (intent as LokaIntent.CreateReminder).triggerAtMillis)
+        }
+    }
+
+    @Test
+    fun offlineProviderMapQueriesAreRecognizedWithoutMedicalAdviceInAllLanguages() {
+        val queries = listOf(
+            AssistantLanguage.HINDI to "मेरे पास अस्पताल ढूंढो",
+            AssistantLanguage.BENGALI to "আমার কাছে হাসপাতাল খুঁজুন",
+            AssistantLanguage.GUJARATI to "મારી નજીક હૉસ્પિટલ શોધો",
+            AssistantLanguage.KANNADA to "ನನ್ನ ಹತ್ತಿರ ಆಸ್ಪತ್ರೆ ಹುಡುಕಿ",
+            AssistantLanguage.MALAYALAM to "എന്റെ അടുത്ത് ആശുപത്രി കണ്ടെത്തൂ",
+            AssistantLanguage.MARATHI to "माझ्या जवळ रुग्णालय शोधा",
+            AssistantLanguage.ODIA to "ମୋ ପାଖରେ ଡାକ୍ତରଖାନା ଖୋଜନ୍ତୁ",
+            AssistantLanguage.PUNJABI to "ਮੇਰੇ ਨੇੜੇ ਹਸਪਤਾਲ ਲੱਭੋ",
+            AssistantLanguage.TAMIL to "எனக்கு அருகில் மருத்துவமனை கண்டுபிடி",
+            AssistantLanguage.TELUGU to "నా దగ్గర ఆసుపత్రి కనుగొనండి"
+        )
+
+        queries.forEach { (language, query) ->
+            val languagePipeline = LokaPipeline(
+                clock = fixedClock,
+                zoneId = zoneId,
+                assistantLanguageProvider = { language }
+            )
+            assertTrue(
+                "Provider search was blocked or misparsed for ${language.name}",
+                languagePipeline.process(query, language.code).intent is LokaIntent.OpenMaps
+            )
+            assertEquals(null, MedicalSafetyAnalyzer.classify(query))
+        }
+    }
+
+    @Test
     fun deliberateScriptMixIsDetectedButSingleNativeScriptIsNot() {
         assertTrue(LanguageMixDetector.isDeliberatelyMixed("YouTube खोलो"))
         assertTrue(LanguageMixDetector.isDeliberatelyMixed("kal YouTube kholna"))
@@ -286,6 +412,12 @@ class LokaEngineTest {
         assertEquals(LanguageMix.KANNADA_ENGLISH, answer.languageMix)
         assertEquals(LokaIntent.DirectAnswer("Ivattu November 27, 2026."), answer.intent)
         assertEquals("Ivattu November 27, 2026.", answer.assistantReply)
+
+        val bengaliAnswer = SarvamNluResponseParser.parseContract(
+            nluContract(language = "BENGALI", intent = "ANSWER", reply = "এখন সময় দুপুর ২টা।"),
+            zoneId
+        )
+        assertEquals(LanguageMix.ENGLISH, bengaliAnswer.languageMix)
 
         val mapsJson = nluContract(
             language = "ENGLISH",
@@ -538,6 +670,14 @@ class LokaEngineTest {
         assertTrue(session.isCancellation("beda"))
         assertTrue(session.isCancellation("ಬೇಡ"))
         assertTrue(session.isCancellation("नहीं"))
+        assertTrue(session.isCancellation("না"))
+        assertTrue(session.isCancellation("ના"))
+        assertTrue(session.isCancellation("വേണ്ട"))
+        assertTrue(session.isCancellation("नको"))
+        assertTrue(session.isCancellation("ନା"))
+        assertTrue(session.isCancellation("ਨਹੀਂ"))
+        assertTrue(session.isCancellation("வேண்டாம்"))
+        assertTrue(session.isCancellation("వద్దు"))
         assertTrue(session.isCancellation("cancel"))
         session.clear()
         assertEquals(null, session.pending)

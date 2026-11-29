@@ -177,7 +177,7 @@ class SpeechToTextManager(
                     putStringArrayListExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
                         preferredLanguageCode?.let { arrayListOf(languageCode) }
-                            ?: arrayListOf("en-IN", "hi-IN", "kn-IN")
+                            ?: ArrayList(AssistantLanguage.values().map { it.code })
                     )
                 }
             }
@@ -227,6 +227,9 @@ class SpeechToTextManager(
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is needed to listen."
                 SpeechRecognizer.ERROR_NO_MATCH -> "I couldn't hear a clear command. Tap to try again."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap to talk when you're ready."
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                    "Offline speech recognition for this language is unavailable. Install its Android speech pack or reconnect."
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                     "Offline speech recognition failed. Reconnect and use Loka AI, or try again."
                 else -> "Speech recognition failed (code $error). Please try again."

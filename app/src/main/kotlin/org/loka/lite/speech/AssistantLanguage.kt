@@ -1,6 +1,6 @@
 package org.loka.lite.speech
 
-/** Languages available end-to-end through Saaras v4, Sarvam 105B Conversations, and Bulbul v3. */
+/** Languages supported by the configured Sarvam models; offline speech also depends on Android language packs. */
 enum class AssistantLanguage(val displayName: String, val code: String) {
     ENGLISH("English", "en-IN"),
     HINDI("हिन्दी", "hi-IN"),

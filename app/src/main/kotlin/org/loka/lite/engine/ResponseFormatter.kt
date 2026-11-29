@@ -35,7 +35,14 @@ class ResponseFormatter(
         assistantLanguage: AssistantLanguage? = null,
         mirrorMixedLanguage: Boolean = false
     ): String {
-        if (assistantLanguage != null && (!mirrorMixedLanguage || languageMix == LanguageMix.ENGLISH)) {
+        val selectedLanguageCanMirrorMix = when (languageMix) {
+            LanguageMix.HINGLISH -> assistantLanguage == AssistantLanguage.HINDI
+            LanguageMix.KANNADA_ENGLISH -> assistantLanguage == AssistantLanguage.KANNADA
+            LanguageMix.ENGLISH -> true
+        }
+        if (assistantLanguage != null &&
+            (!mirrorMixedLanguage || languageMix == LanguageMix.ENGLISH || !selectedLanguageCanMirrorMix)
+        ) {
             return formatInAssistantLanguage(intent, assistantLanguage)
         }
         return when (intent) {

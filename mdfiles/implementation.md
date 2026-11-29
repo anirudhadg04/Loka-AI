@@ -113,7 +113,7 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 - Source audit found no root or shell/process-execution calls in app runtime Kotlin. Contacts are looked up locally only after the user requests WhatsApp and grants `READ_CONTACTS`; the phone is used to prepare a user-reviewed WhatsApp deep link, not sent to Sarvam. Accessibility automation is gated by Android's user-enabled `BIND_ACCESSIBILITY_SERVICE` and sends bounded, sanitized screen summaries only for an explicitly requested automation task.
 - Runtime API and news feed requests use fixed HTTPS endpoints. RSS image URLs are fetched only after HTTPS/public-host checks and with response-size limits; article links open only when the user taps a story. `AndroidControlPlannerClient` has no production call site.
 - `SARVAM_API_KEY` is embedded into `BuildConfig` and is recoverable from a built APK; `.env` only keeps it out of Git. The README and architecture docs warn against distributing a build containing a personal development key.
-- Added a local, deterministic health-safety gate before voice NLU and typed Chat. Recognized health questions receive a fixed clinician referral; recognized emergency phrases bypass model/action routing and show a fixed no-advice response with a user-tapped nearby-hospital Google Maps handoff. The gate is not diagnostic or comprehensive, and online voice audio still passes through STT before local transcript screening.
+- Added a local, deterministic health-safety gate before voice NLU and typed Chat. Medical questions receive a fixed no-advice response; explicit provider searches can open Maps listings. Disease-definition/symptom questions are not treated as emergencies by wording alone, while recognized active emergency phrases bypass model/action routing and show fixed guidance with a user-tapped nearby-hospital Maps handoff. The detector is not diagnostic or comprehensive; online voice audio still passes through STT before local screening.
 
 **Automated verification:** `.\gradlew.bat :app:testDebugUnitTest` passed (55 tests); `.\gradlew.bat :app:assembleDebug` passed.
 
@@ -132,7 +132,7 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 
 **Tasks:**
 1. Run through the **Demo Script** end-to-end on `SM-E156B`:
-   - **Part 1 (Multilingual Equivalence):** Speak the Mom-call reminder in English, Hinglish, and Kannada-English; show all three create the same reminder and reply aloud in the matching language mix.
+   - **Part 1 (Multilingual Equivalence):** Verify the local note, reminder, app-launch, Maps, and date/time grammars with native-script examples in all 11 assistant languages; confirm replies follow the selected language. Separately verify online open-ended requests with Sarvam.
    - **Part 2 (Dynamic Capabilities):** Demonstrate dynamic Q&A, *"nearest ___"* Maps search, dynamic app opening, and WhatsApp draft.
    - **Part 3 (Offline Resilience):** Turn off internet; show saved notes/reminders persist and local reminders still fire.
    - **Part 4 (Privacy Boundary):** Turn internet back on; ask for Bengaluru news; show the Gateway Log proving only the news query left the device.
