@@ -56,6 +56,23 @@ class LokaEngineTest {
     }
 
     @Test
+    fun alarmWithoutTaskAsksWhatToRemindAboutInsteadOfSavingCommandAsTitle() {
+        val noTask = pipeline.process("Set an alarm at tomorrow 10:00 a.m.")
+        assertEquals(
+            LokaIntent.Clarify("What would you like me to remind you about?"),
+            noTask.intent
+        )
+
+        val withTask = pipeline.process("Set an alarm at 10 PM to call Mom")
+        val expectedTonight = fixedNow.toLocalDate()
+            .atTime(22, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(LokaIntent.CreateReminder("Call Mom", expectedTonight), withTask.intent)
+    }
+
+    @Test
     fun relativeMorningAndMinutesTimesParseCorrectly() {
         val tomorrowSeven = fixedNow.toLocalDate().plusDays(1).atTime(7, 0).atZone(zoneId).toInstant().toEpochMilli()
         val englishMorning = pipeline.process("Remind me to walk tomorrow morning 7")
@@ -312,6 +329,38 @@ class LokaEngineTest {
         assertEquals("What time is it?", result.originalText)
         assertEquals(remote.intent, result.intent)
         assertEquals(remote.assistantReply, result.assistantReply)
+    }
+
+    @Test
+    fun sarvamNluRouterKeepsExplicitReminderWallClockTimeInDeviceZone() {
+        val wrongRemoteTime = fixedNow.toLocalDate().plusDays(1)
+            .atTime(4, 30).atZone(zoneId).toInstant().toEpochMilli()
+        val expectedLocalTime = fixedNow.toLocalDate().plusDays(1)
+            .atTime(10, 0).atZone(zoneId).toInstant().toEpochMilli()
+        val remote = ParsedUtterance(
+            originalText = "",
+            languageMix = LanguageMix.ENGLISH,
+            intent = LokaIntent.SaveNote("Loka device test"),
+            formattedResponse = "Note saved. Reminder set.",
+            intents = listOf(
+                LokaIntent.SaveNote("Loka device test"),
+                LokaIntent.CreateReminder("Check Loka", wrongRemoteTime)
+            ),
+            assistantReply = "Note saved. Reminder set."
+        )
+        val router = DynamicNluRouter(
+            pipeline,
+            NluUnderstandingClient { _, _ -> remote }
+        ) { fixedNow }
+
+        val result = router.process(
+            "Save a note called Loka device test. Remind me tomorrow at 10 AM to check LOKA.",
+            isOnline = true
+        )
+
+        assertEquals(expectedLocalTime, (result.intents[1] as LokaIntent.CreateReminder).triggerAtMillis)
+        assertEquals("Note saved: \"Loka device test\". Reminder set for tomorrow at 10:00 AM to check Loka.", result.formattedResponse)
+        assertEquals(null, result.assistantReply)
     }
 
     @Test

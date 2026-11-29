@@ -284,6 +284,12 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "ನೀವು ಕೇಳಿದ result verify ಮಾಡಿದ್ದೇನೆ: $goal."
         }
 
+        fun uiAutomationFinalActionReady(mix: LanguageMix): String = when (mix) {
+            LanguageMix.ENGLISH -> "Everything is ready. Review it, then tap Send or Submit when you decide."
+            LanguageMix.HINGLISH -> "सब तैयार है। Review करके, जब आप तय करें तब Send या Submit दबाइए।"
+            LanguageMix.KANNADA_ENGLISH -> "ಎಲ್ಲವೂ ಸಿದ್ಧವಾಗಿದೆ. Review ಮಾಡಿ, ನೀವು ತೀರ್ಮಾನಿಸಿದಾಗ Send ಅಥವಾ Submit ಒತ್ತಿ."
+        }
+
         fun uiAutomationStuck(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "I couldn't find a safe next step, so I stopped without claiming the task was done."
             LanguageMix.HINGLISH -> "Safe अगला step नहीं मिला, इसलिए मैंने रुककर task को complete नहीं कहा।"

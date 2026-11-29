@@ -64,6 +64,8 @@ import org.loka.lite.execution.ExecutionOutcomeStatus
 import org.loka.lite.execution.ExecutionVerifier
 import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.news.NewsFetchResult
+import org.loka.lite.news.NewsImageLoader
+import org.loka.lite.news.NewsItem
 import org.loka.lite.news.RestrictedNewsGateway
 import org.loka.lite.speech.SpeechToTextManager
 import org.loka.lite.speech.AssistantLanguage
@@ -142,6 +144,7 @@ class MainActivity : Activity() {
     )
     private val nluExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
+    private val newsImageExecutor = Executors.newFixedThreadPool(2)
     private val restrictedNewsGateway = RestrictedNewsGateway()
     private val intentTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
 
@@ -161,6 +164,8 @@ class MainActivity : Activity() {
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
+    private lateinit var stopSpeechButton: Button
+    private lateinit var newsResultsLayout: LinearLayout
     private lateinit var notesButton: Button
     private lateinit var gatewayLogToggleButton: Button
     private lateinit var gatewayLogText: TextView
@@ -193,7 +198,8 @@ class MainActivity : Activity() {
     private data class UiAutomationOutcome(
         val response: String,
         val succeeded: Boolean,
-        val confirmation: PendingUiConfirmation? = null
+        val confirmation: PendingUiConfirmation? = null,
+        val finalActionReady: Boolean = false
     )
 
     private data class ActionSequence(
@@ -297,6 +303,7 @@ class MainActivity : Activity() {
         voiceResponder.destroy()
         nluExecutor.shutdownNow()
         newsExecutor.shutdownNow()
+        newsImageExecutor.shutdownNow()
         localActionExecutor.close()
         super.onDestroy()
     }
@@ -338,7 +345,8 @@ class MainActivity : Activity() {
         topBar.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         languagePreferenceButton = TextView(this).apply {
-            textSize = 14f
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_navy))
             gravity = Gravity.CENTER
             minHeight = dp(48)
@@ -504,7 +512,32 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_navy))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        card.addView(responseText, matchWidthWrap())
+        stopSpeechButton = Button(this).apply {
+            text = "■"
+            textSize = 17f
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            setTextColor(android.graphics.Color.WHITE)
+            background = roundedSurface(android.graphics.Color.rgb(205, 45, 55), dp(8))
+            contentDescription = "Stop Loka's voice"
+            setOnClickListener { voiceResponder.stop() }
+        }
+        val responseRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        responseRow.addView(responseText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
+        })
+        responseRow.addView(stopSpeechButton, LinearLayout.LayoutParams(dp(44), dp(44)))
+        card.addView(responseRow, matchWidthWrap())
+        newsResultsLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        card.addView(newsResultsLayout, matchWidthWrap())
         actionsContent.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(20)
         })
@@ -717,8 +750,8 @@ class MainActivity : Activity() {
     private fun updateLanguagePreferenceLabel() {
         if (!::languagePreferenceButton.isInitialized) return
         val language = selectedAssistantLanguage
-        languagePreferenceButton.text = "${language.displayName}  ▾"
-        languagePreferenceButton.contentDescription = "Assistant language: ${language.displayName}. Tap to change."
+        languagePreferenceButton.text = "Namaskara!"
+        languagePreferenceButton.contentDescription = "Namaskara! Choose assistant language. Current selection: ${language.displayName}."
         applyLocalizedUi()
     }
 
@@ -899,6 +932,8 @@ class MainActivity : Activity() {
         transcriptText.text = transcript
         intentSummaryText.text = "Understanding your voice command…"
         responseText.text = ""
+        newsResultsLayout.removeAllViews()
+        newsResultsLayout.visibility = View.GONE
         recordingState = RecordingState.PROCESSING
         renderState()
         val onlineAtRequest = isOnline
@@ -1003,7 +1038,12 @@ class MainActivity : Activity() {
         } else {
             sequence.responses.joinToString(" ")
         }
-        responseText.text = spokenResponse
+        val newsQuery = sequence.actions.filterIsInstance<LokaIntent.GetNews>().firstOrNull()?.query
+        responseText.text = if (newsQuery != null && newsResultsLayout.visibility == View.VISIBLE) {
+            "Latest headlines for $newsQuery:"
+        } else {
+            spokenResponse
+        }
         voiceResponder.speak(
             spokenResponse,
             sequence.utterance.languageMix,
@@ -1106,7 +1146,7 @@ class MainActivity : Activity() {
                     intentSummaryText.text = "Confirmation required"
                     renderState()
                 } else {
-                    finishUiAutomation(sequence, outcome.response, outcome.succeeded)
+                    finishUiAutomation(sequence, outcome.response, outcome.succeeded, stopSequence = outcome.finalActionReady)
                 }
             }
         }
@@ -1130,14 +1170,17 @@ class MainActivity : Activity() {
             while (snapshot?.packageName != expectedPackage && System.currentTimeMillis() < launchDeadline && !uiAutomationCancelRequested) {
                 snapshot = service.awaitScreenUpdate(snapshot?.fingerprint, 700L)
             }
+            if (snapshot?.packageName != expectedPackage) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationTargetUnavailable(sequence.utterance.languageMix), false)
+            }
         }
         snapshot ?: return UiAutomationOutcome(ResponseFormatter.uiAutomationUnreadable(sequence.utterance.languageMix), false)
         android.util.Log.d("LokaAccessibility", "Loop start initialPkg=${snapshot.packageName} nodes=${snapshot.nodes.size}")
-        var targetPackage = expectedPackage ?: snapshot.packageName
         if (snapshot.packageName == packageName) {
             return UiAutomationOutcome(ResponseFormatter.uiAutomationTargetUnavailable(sequence.utterance.languageMix), false)
         }
-        targetPackage = snapshot.packageName
+        val targetPackage = snapshot.packageName
+        val automationPackage = targetPackage
         if (UiAutomationPolicy.isSensitivePackage(targetPackage) || UiAutomationPolicy.isSensitiveScreen(snapshot)) {
             return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
         }
@@ -1152,13 +1195,12 @@ class MainActivity : Activity() {
             }
             val current = service.captureScreenNodes()
                 ?: return UiAutomationOutcome(ResponseFormatter.uiAutomationUnreadable(sequence.utterance.languageMix), false)
-            if (current.packageName == packageName && run.steps > 0) {
+            if (current.packageName != automationPackage) {
                 return UiAutomationOutcome(ResponseFormatter.uiAutomationAppChanged(sequence.utterance.languageMix), false)
             }
             if (UiAutomationPolicy.isSensitivePackage(current.packageName) || UiAutomationPolicy.isSensitiveScreen(current)) {
                 return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
             }
-            targetPackage = current.packageName
             var activeSnapshot: ScreenSnapshot = current
             android.util.Log.d(
                 "LokaAccessibility",
@@ -1189,20 +1231,39 @@ class MainActivity : Activity() {
                 chooseLocalUiStep(action.instruction, activeSnapshot, triedOnScreen, run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
             }
             snapshot = activeSnapshot
-            var plan = if (rawPlan.status == UiPlanStatus.STUCK && run.navigationDepth > 0) {
-                UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.BACK, null, null, false, "Backtracking from dead-end submenu.", "")
-            } else {
-                rawPlan
-            }
+            var plan = if (rawPlan.status == UiPlanStatus.STUCK) {
+                val localPlan = chooseLocalUiStep(
+                    action.instruction,
+                    activeSnapshot,
+                    triedOnScreen,
+                    run.navigationDepth,
+                    hasTypedSearch = history.any { it.contains("TYPE ") }
+                )
+                if (localPlan.status != UiPlanStatus.STUCK) {
+                    android.util.Log.d("LokaAccessibility", "Planner stuck; exploring locally with ${localPlan.actionType} node=${localPlan.nodeId}")
+                    localPlan
+                } else rawPlan
+            } else rawPlan
             android.util.Log.d(
                 "LokaAccessibility",
-                "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} input=${plan.inputText} reason=${plan.reason}"
+                "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} inputPresent=${plan.inputText != null} reason=${plan.reason}"
             )
             if (uiAutomationCancelRequested) {
                 return UiAutomationOutcome(ResponseFormatter.uiAutomationCancelled(sequence.utterance.languageMix), false)
             }
             when (plan.status) {
                 UiPlanStatus.DONE -> {
+                    val evidenceNode = plan.evidenceNodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
+                    val finalActionPlan = evidenceNode?.let { evidence ->
+                        UiStepPlan(UiPlanStatus.CONTINUE, UiActionType.CLICK, evidence.id, null, false, plan.reason, "")
+                    }
+                    if (finalActionPlan != null && UiAutomationPolicy.isUserFinalAction(action.instruction, finalActionPlan, evidenceNode)) {
+                        return UiAutomationOutcome(
+                            ResponseFormatter.uiAutomationFinalActionReady(sequence.utterance.languageMix),
+                            true,
+                            finalActionReady = true
+                        )
+                    }
                     if (UiAutomationPolicy.goalVerified(action.instruction, snapshot, plan.evidenceNodeId, startingFingerprint)) {
                         return UiAutomationOutcome(ResponseFormatter.uiAutomationVerified(action.instruction, sequence.utterance.languageMix), true)
                     }
@@ -1215,6 +1276,15 @@ class MainActivity : Activity() {
             }
 
             var node = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
+            if (UiAutomationPolicy.isUserFinalAction(action.instruction, plan, node)) {
+                val finalControl = listOfNotNull(node?.text, node?.resourceId, node?.hint).firstOrNull(String::isNotBlank)
+                android.util.Log.i("LokaAccessibility", "Leaving final user action for user: ${finalControl ?: "send/submit control"}")
+                return UiAutomationOutcome(
+                    ResponseFormatter.uiAutomationFinalActionReady(sequence.utterance.languageMix),
+                    true,
+                    finalActionReady = true
+                )
+            }
             val signature = uiPlanSignature(snapshot, plan)
             if (run.shouldStopRepeating(snapshot.fingerprint, plan.actionType, plan.nodeId)) {
                 android.util.Log.w("LokaAccessibility", "Step ${run.steps + 1} repeat detected for node=${plan.nodeId}")
@@ -1262,6 +1332,7 @@ class MainActivity : Activity() {
             }
             if (signature == approvedSignature) approvedSignature = null
             val target = node
+            val safeImeSubmit = plan.submit && UiAutomationPolicy.maySubmitIme(action.instruction, target)
             runOnUiThread { responseText.text = "Looking for the relevant control…" }
             val succeeded = service.executeAction(
                 actionType = plan.actionType,
@@ -1270,22 +1341,22 @@ class MainActivity : Activity() {
                 expectedFingerprint = snapshot.fingerprint,
                 expectedResourceId = target?.resourceId,
                 expectedText = target?.text?.takeIf(String::isNotBlank),
-                submit = plan.submit
+                submit = safeImeSubmit
             )
             val isUrlSubmit = plan.actionType == UiActionType.TYPE &&
-                plan.submit &&
+                safeImeSubmit &&
                 plan.inputText?.contains('.') == true &&
                 !plan.inputText.contains(' ')
             if (succeeded && isUrlSubmit) {
                 Thread.sleep(1_400L)
             }
-            val waitTimeout = if (isUrlSubmit) 4_500L else if (plan.actionType == UiActionType.TYPE && plan.submit) 3_500L else 2_500L
+            val waitTimeout = if (isUrlSubmit) 4_500L else if (safeImeSubmit) 3_500L else 2_500L
             val nextSnapshot = if (succeeded) service.awaitScreenUpdate(snapshot.fingerprint, waitTimeout) else service.captureScreenNodes()
             if (nextSnapshot != null && UiAutomationPolicy.isSensitivePackage(nextSnapshot.packageName)) {
                 return UiAutomationOutcome(ResponseFormatter.uiAutomationSensitiveBlocked(sequence.utterance.languageMix), false)
             }
-            if (nextSnapshot != null && nextSnapshot.packageName != packageName) {
-                targetPackage = nextSnapshot.packageName
+            if (nextSnapshot != null && nextSnapshot.packageName != automationPackage) {
+                return UiAutomationOutcome(ResponseFormatter.uiAutomationAppChanged(sequence.utterance.languageMix), false)
             }
             val changed = succeeded && nextSnapshot != null && nextSnapshot.fingerprint != snapshot.fingerprint
             val outcome = when {
@@ -1297,9 +1368,11 @@ class MainActivity : Activity() {
             run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, plan.actionType, plan.nodeId, outcome,
                 nextSnapshot?.fingerprint))
             val targetLabel = target?.text?.takeIf(String::isNotBlank) ?: target?.hint?.takeIf(String::isNotBlank) ?: target?.resourceId ?: "node"
-            val typedPart = plan.inputText?.let { " '$it'" }.orEmpty()
+            val parentContext = target?.parentText?.takeIf(String::isNotBlank)?.let { " inside '$it'" }.orEmpty()
+            val regionContext = target?.region?.let { " in the $it area" }.orEmpty()
+            val typedPart = plan.inputText?.let { " [text entered]" }.orEmpty()
             val reasonPart = plan.reason.takeIf(String::isNotBlank)?.let { " [$it]" }.orEmpty()
-            history += "Step ${run.steps}: ${plan.actionType}$typedPart on '$targetLabel' (#${plan.nodeId ?: -1})$reasonPart -> $outcome."
+            history += "Step ${run.steps}: ${plan.actionType}$typedPart on '$targetLabel' (#${plan.nodeId ?: -1})$parentContext$regionContext$reasonPart -> $outcome."
             if (nextSnapshot != null) snapshot = nextSnapshot
         }
         return if (uiAutomationCancelRequested) {
@@ -1330,7 +1403,7 @@ class MainActivity : Activity() {
         val terms = UiAutomationPolicy.meaningfulTokens(goal)
         val untriedEnabled = snapshot.nodes.filter { it.enabled && it.id !in triedNodeIds }
         val candidates = untriedEnabled.mapNotNull { node ->
-            val label = listOfNotNull(node.text, node.resourceId, node.hint).joinToString(" ").lowercase(Locale.ROOT)
+            val label = listOfNotNull(node.parentText, node.text, node.resourceId, node.hint).joinToString(" ").lowercase(Locale.ROOT)
             val score = terms.count { it in label }
             if (score == 0) null else node to score
         }.sortedByDescending { it.second }
@@ -1345,7 +1418,7 @@ class MainActivity : Activity() {
                 "A visible control matches part of the goal.", "")
         }
         val searchOrNav = untriedEnabled.firstOrNull { node ->
-            node.clickable && listOfNotNull(node.text, node.resourceId, node.hint).joinToString(" ")
+            node.clickable && listOfNotNull(node.parentText, node.text, node.resourceId, node.hint).joinToString(" ")
                 .contains(Regex("(?i)\\b(search|settings|menu|preferences|more|advanced|general|system)\\b"))
         }
         if (searchOrNav != null) {
@@ -1363,13 +1436,13 @@ class MainActivity : Activity() {
             "No relevant accessible control is visible.", "")
     }
 
-    private fun finishUiAutomation(sequence: ActionSequence, message: String, succeeded: Boolean) {
+    private fun finishUiAutomation(sequence: ActionSequence, message: String, succeeded: Boolean, stopSequence: Boolean = false) {
         uiAutomationActive = false
         uiAutomationCancelRequested = false
         recordingState = RecordingState.READY
         sequence.responses += message
         sequence.allActionsSucceeded = sequence.allActionsSucceeded && succeeded
-        sequence.nextActionIndex++
+        sequence.nextActionIndex = if (stopSequence) sequence.actions.size else sequence.nextActionIndex + 1
         responseText.text = (sequence.responses).joinToString(" ")
         renderState()
         runNextAction()
@@ -1423,7 +1496,12 @@ class MainActivity : Activity() {
                             voiceResponder.speak(responseText.text.toString(), pending.sequence.utterance.languageMix, isOnline,
                                 pending.sequence.sttLanguageCode ?: preferredSpeechLanguage())
                             renderState()
-                        } else finishUiAutomation(pending.sequence, resumed.response, resumed.succeeded)
+                        } else finishUiAutomation(
+                            pending.sequence,
+                            resumed.response,
+                            resumed.succeeded,
+                            stopSequence = resumed.finalActionReady
+                        )
                     }
                 }
             }
@@ -1432,6 +1510,8 @@ class MainActivity : Activity() {
 
     private fun fetchNews(sequence: ActionSequence, action: LokaIntent.GetNews) {
         responseText.text = "Fetching live headlines…"
+        newsResultsLayout.removeAllViews()
+        newsResultsLayout.visibility = View.GONE
         recordingState = RecordingState.PROCESSING
         renderState()
         newsExecutor.execute {
@@ -1443,6 +1523,7 @@ class MainActivity : Activity() {
                     is NewsFetchResult.Success -> {
                         gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = "Query sent: ${result.query}\nURL sent: ${result.requestUrl}"
+                        showNewsItems(result.items, result.query)
                         sequence.responses += ResponseFormatter.newsSummary(
                             result.query,
                             result.items,
@@ -1464,6 +1545,151 @@ class MainActivity : Activity() {
                 runNextAction()
                 renderState()
             }
+        }
+    }
+
+    private fun showNewsItems(items: List<NewsItem>, query: String) {
+        newsResultsLayout.removeAllViews()
+        if (items.isEmpty()) {
+            newsResultsLayout.visibility = View.GONE
+            return
+        }
+        newsResultsLayout.visibility = View.VISIBLE
+        items.take(3).forEachIndexed { index, item ->
+            val card = createNewsCard(item, index)
+            newsResultsLayout.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = if (index == 0) dp(12) else dp(8)
+            })
+        }
+
+        if (items.size > 3) {
+            val viewMoreButton = Button(this).apply {
+                text = "View more (${items.size.coerceAtMost(10)})"
+                isAllCaps = false
+                setOnClickListener { showMoreNewsDialog(items.take(10), query) }
+            }
+            newsResultsLayout.addView(viewMoreButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            })
+        }
+    }
+
+    private fun createNewsCard(item: NewsItem, index: Int): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = roundedSurface(0x147F8CFF, dp(16))
+            isClickable = item.articleUrl != null
+            isFocusable = item.articleUrl != null
+            contentDescription = buildString {
+                append("Story ${index + 1}: ${item.title}.")
+                if (item.summary.isNotBlank()) append(" ${item.summary}.")
+                if (item.source.isNotBlank()) append(" Source: ${item.source}.")
+                if (item.articleUrl != null) append(" Open article.")
+            }
+            item.articleUrl?.let { articleUrl -> setOnClickListener { openNewsArticle(articleUrl) } }
+        }
+        val image = ImageView(this).apply {
+            setImageResource(android.R.drawable.ic_menu_gallery)
+            setColorFilter(getColor(R.color.loka_muted))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setBackgroundColor(0x223F526B)
+            contentDescription = "News image for ${item.title}"
+            clipToOutline = true
+            background = roundedSurface(0x223F526B, dp(12))
+        }
+        row.addView(image, LinearLayout.LayoutParams(dp(112), dp(96)).apply { rightMargin = dp(12) })
+
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        details.addView(TextView(this).apply {
+            text = "${index + 1}. ${item.title}"
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_navy))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }, matchWidthWrap())
+        if (item.summary.isNotBlank()) {
+            details.addView(TextView(this).apply {
+                text = item.summary
+                textSize = 14f
+                setTextColor(getColor(R.color.loka_navy))
+                setPadding(0, dp(4), 0, 0)
+                setLineSpacing(dp(2).toFloat(), 1f)
+            }, matchWidthWrap())
+        }
+        if (item.source.isNotBlank()) {
+            details.addView(TextView(this).apply {
+                text = item.source
+                textSize = 11f
+                setTextColor(getColor(R.color.loka_muted))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = roundedSurface(0x147F8CFF, dp(999))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            })
+        }
+        row.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        item.imageUrl?.let { imageUrl ->
+            newsImageExecutor.execute {
+                val bitmap = NewsImageLoader.load(imageUrl)
+                if (bitmap != null) runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        image.clearColorFilter()
+                        image.scaleType = ImageView.ScaleType.CENTER_CROP
+                        image.setImageBitmap(bitmap)
+                    }
+                }
+            }
+        }
+        return row
+    }
+
+    private fun showMoreNewsDialog(items: List<NewsItem>, query: String) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(8))
+        }
+        val stopButton = Button(this).apply {
+            text = "■"
+            textSize = 17f
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            setTextColor(android.graphics.Color.WHITE)
+            background = roundedSurface(android.graphics.Color.rgb(205, 45, 55), dp(8))
+            contentDescription = "Stop Loka's voice"
+            setOnClickListener { voiceResponder.stop() }
+        }
+        content.addView(stopButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+            bottomMargin = dp(8)
+        })
+        val cards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.take(10).forEachIndexed { index, item ->
+            cards.addView(createNewsCard(item, index), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(cards, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, minOf(dp(560), (resources.displayMetrics.heightPixels * 0.68f).toInt())))
+
+        AlertDialog.Builder(this)
+            .setTitle("News · $query")
+            .setView(content)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun openNewsArticle(url: String) {
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open this news article.", Toast.LENGTH_SHORT).show()
         }
     }
 

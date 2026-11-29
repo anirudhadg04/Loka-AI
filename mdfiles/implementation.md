@@ -55,7 +55,7 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
   - `AppCapabilityRegistry.kt` combines curated capabilities with dynamically inferred per-app capabilities; `CapabilityResolver.kt` distinguishes installed, known, available, authorized, and executable states and returns clarification for unsupported cross-app reads (e.g. *"Open the location Rahul sent me"*).
   - `LokaPipeline` / `IntentParser` receives installed app names locally on-device to recognize phone-specific apps without uploading app inventories to Sarvam.
   - `execution/` (`ExecutionCoordinator.kt`, `ExecutionStrategySelector.kt`, `IntegrationExecutionAdapter.kt`, `IntentExecutionAdapter.kt`, `DeepLinkExecutionAdapter.kt`, `AccessibilityExecutionAdapter.kt`, `ExecutionVerifier.kt`, `ExecutionEvidence.kt`) selects `INTEGRATION_API > ANDROID_INTENT > DEEP_LINK > BOUNDED_ACCESSIBILITY` and verifies postconditions.
-- **Dynamic UI Automation (`LokaAccessibilityService.kt` + `UiAutomationModels.kt`):** Bounded 8-step Observe → Plan → Validate → Act → Verify loop with live `boundsInScreen` `dispatchGesture` taps/scrolls (`ACTION_CLICK` fallback), `canPerformGestures="true"`, sensitive package/OTP prompt blocking, and **delete/remove-only** UI confirmations (`UiAutomationPolicy.requiresConfirmation`).
+- **Dynamic UI Automation (`LokaAccessibilityService.kt` + `UiAutomationModels.kt`):** Bounded 24-step Observe → Plan → Validate → Act → Verify loop with live `boundsInScreen` gestures, parent-label context, keyboard/window handling, and stale-screen revalidation. Sensitive package/OTP prompts stay blocked; delete/remove actions require confirmation; Send/Submit/Post/Share controls and non-search Enter actions remain user-operated.
 
 **Verification:** `.\gradlew.bat testDebugUnitTest assembleDebug` passed (`34` tests: `UiAutomationTest` 8, `DeviceCapabilityAndExecutionTest` 7, `LokaEngineTest` 19). Installed via `installDebug` on `SM-E156B` and verified live: `"Open Malwarebytes and click Scan Now"` started scanning without spurious confirmation, and `"Open Play Store and search hi"` opened `com.android.vending` search results.
 
@@ -69,13 +69,15 @@ Each stage has a **Stop & Wait Gate**. The assistant should implement only that 
 
 **Tasks:**
 1. Implement `RestrictedNewsGateway` with:
-   - A fixed HTTPS Google News RSS search endpoint with India edition parameters; no caller-provided URLs or redirect following.
+   - A fixed HTTPS Google News RSS search endpoint with India edition parameters; no caller-provided URLs and only bounded, same-host RSS redirects.
    - A strict input contract accepting **only** `query: String` (zero access to `LokaDatabase`, `ContactsContract`, or conversation history).
-   - Query sanitization, feed-size limit, DTD/external-entity protections, HTML/script stripping, and plain-text extraction of up to three headlines/summaries.
+   - Query sanitization, feed-size limit, DTD/external-entity protections, HTML/script stripping, and bounded extraction of up to ten headlines, summaries, publishers, article URLs, and optional thumbnails.
 2. Wire `GetNews(query)` to `RestrictedNewsGateway` and pass the plain-text summary directly to `VoiceResponder`—**never** back into `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
 3. Add a lightweight **Gateway Log** toggle in `MainActivity` showing the exact sanitized query and outbound URL sent, including failed network requests.
 
-**Implemented:** `RestrictedNewsGateway` has no app context or private-data dependency. `GetNews(query)` runs on a background executor; the plain-text result is sent directly through `VoiceResponder` and is never passed back to NLU, the intent parser, or local device actions. Unit coverage checks the fixed host/query URL and RSS plain-text parsing. A live read-only request to the Bengaluru Google News RSS endpoint returned HTTP 200 during implementation; device TTS playback remains to be checked.
+**Implemented:** `RestrictedNewsGateway` has no app context or private-data dependency. `GetNews(query)` runs on a background executor; the plain-text result is sent directly through `VoiceResponder` and is never passed back to NLU, the intent parser, or local device actions. Gateway tests cover the fixed HTTPS endpoint and India parameters, bounded query/feed/item sizes, HTML entity and markup sanitization, and DTD/external-entity rejection. A live read-only request to the Bengaluru Google News RSS endpoint returned HTTP 200 during implementation; device TTS playback remains to be checked.
+
+**Current verification:** `testDebugUnitTest assembleDebug` passed with 42 JVM tests (`UiAutomationTest` 9, `DeviceCapabilityAndExecutionTest` 7, `LokaEngineTest` 21, `RestrictedNewsGatewayTest` 5). `installDebug` could not update the connected `SM-E156B`: its existing `org.loka.lite` package is signed with a different certificate (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). I did not uninstall it, so device retrieval/TTS playback remains unverified in this run.
 
 **Exit Criteria / Verification:**
 - Asking *"What's happening in Bengaluru today?"* fetches real news from an allowlisted feed and reads a concise summary aloud via `bulbul:v3`.

@@ -11,7 +11,13 @@ import java.nio.charset.StandardCharsets
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
-data class NewsItem(val title: String, val summary: String)
+data class NewsItem(
+    val title: String,
+    val summary: String,
+    val source: String = "",
+    val imageUrl: String? = null,
+    val articleUrl: String? = null
+)
 
 sealed class NewsFetchResult {
     data class Success(
@@ -40,47 +46,69 @@ class RestrictedNewsGateway {
             return NewsFetchResult.Failure("", "", NewsFetchResult.Reason.EMPTY_QUERY)
         }
         val requestUrl = buildRequestUrl(safeQuery)
-        val connection = try {
-            (URL(requestUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
-                setRequestProperty("User-Agent", "LOKA-Lite/1.0 RSS reader")
+        var currentUrl = requestUrl
+        for (redirectCount in 0..MAX_REDIRECTS) {
+            val connection = try {
+                (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
+                    setRequestProperty("User-Agent", "LOKA-Lite/1.0 RSS reader")
+                }
+            } catch (_: Exception) {
+                return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.NETWORK)
             }
-        } catch (_: Exception) {
-            return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.NETWORK)
-        }
 
-        return try {
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
-            } else {
+            try {
+                val status = connection.responseCode
+                if (status in REDIRECT_STATUSES) {
+                    if (redirectCount == MAX_REDIRECTS) {
+                        return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
+                    }
+                    val location = connection.getHeaderField("Location")
+                        ?: return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
+                    currentUrl = safeRedirectUrl(currentUrl, location)
+                        ?: return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
+                    continue
+                }
+                if (status !in 200..299) {
+                    return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
+                }
+
                 val bytes = connection.inputStream.use { readBounded(it, MAX_FEED_BYTES) }
                 val items = parseRss(bytes)
-                if (items.isEmpty()) {
+                return if (items.isEmpty()) {
                     NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.INVALID_FEED)
                 } else {
                     NewsFetchResult.Success(safeQuery, requestUrl, items)
                 }
+            } catch (e: IOException) {
+                java.util.logging.Logger.getLogger("RestrictedNewsGateway")
+                    .warning("News network error: ${e.javaClass.simpleName}")
+                return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.NETWORK)
+            } catch (e: Exception) {
+                java.util.logging.Logger.getLogger("RestrictedNewsGateway")
+                    .warning("News feed parse error: ${e.javaClass.simpleName}: ${e.message}")
+                return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.INVALID_FEED)
+            } finally {
+                connection.disconnect()
             }
-        } catch (_: IOException) {
-            NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.NETWORK)
-        } catch (_: Exception) {
-            NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.INVALID_FEED)
-        } finally {
-            connection.disconnect()
         }
+        return NewsFetchResult.Failure(safeQuery, requestUrl, NewsFetchResult.Reason.HTTP)
     }
 
     companion object {
         private const val RSS_ENDPOINT = "https://news.google.com/rss/search"
         private const val MAX_QUERY_LENGTH = 120
         private const val MAX_FEED_BYTES = 512 * 1024
-        private const val MAX_ITEMS = 3
+        private const val MAX_ITEMS = 10
+        private const val MAX_REDIRECTS = 3
+        private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private const val MAX_SUMMARY_CHARS = 220
+        private const val MAX_SOURCE_CHARS = 80
+        private const val MAX_IMAGE_URL_CHARS = 2048
         private const val CONNECT_TIMEOUT_MS = 8_000
         private const val READ_TIMEOUT_MS = 10_000
 
@@ -102,13 +130,18 @@ class RestrictedNewsGateway {
 
         internal fun parseRss(feedBytes: ByteArray): List<NewsItem> {
             require(feedBytes.size <= MAX_FEED_BYTES) { "RSS feed is too large" }
+            val withoutCdata = String(feedBytes, StandardCharsets.UTF_8)
+                .replace(Regex("(?s)<!\\[CDATA\\[.*?\\]\\]>"), "")
+            require(!Regex("(?i)<!\\s*(DOCTYPE|ENTITY)\\b").containsMatchIn(withoutCdata)) {
+                "DOCTYPE and ENTITY declarations are not allowed in RSS feeds"
+            }
             val factory = DocumentBuilderFactory.newInstance().apply {
-                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                setFeature("http://xml.org/sax/features/external-general-entities", false)
-                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-                isXIncludeAware = false
-                isExpandEntityReferences = false
+                runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+                runCatching { isXIncludeAware = false }
+                runCatching { isExpandEntityReferences = false }
             }
             val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(feedBytes))
             val nodes = document.getElementsByTagName("item")
@@ -117,21 +150,68 @@ class RestrictedNewsGateway {
                     val element = nodes.item(index) as? Element ?: continue
                     val title = cleanText(element.getElementsByTagName("title").item(0)?.textContent.orEmpty())
                     if (title.isBlank()) continue
-                    val summary = cleanText(element.getElementsByTagName("description").item(0)?.textContent.orEmpty())
+                    val rawDescription = element.getElementsByTagName("description").item(0)?.textContent.orEmpty()
+                    val summary = cleanText(rawDescription)
                         .take(MAX_SUMMARY_CHARS)
-                    add(NewsItem(title.take(MAX_SUMMARY_CHARS), summary))
+                    val source = cleanText(element.getElementsByTagName("source").item(0)?.textContent.orEmpty())
+                        .take(MAX_SOURCE_CHARS)
+                    val articleUrl = safeHttpsUrl(
+                        element.getElementsByTagName("link").item(0)?.textContent?.trim()
+                            .takeUnless { it.isNullOrBlank() }
+                            ?: element.getElementsByTagName("guid").item(0)?.textContent?.trim()
+                    )
+                    add(NewsItem(title.take(MAX_SUMMARY_CHARS), summary, source, findImageUrl(element, rawDescription), articleUrl))
                 }
             }
         }
 
         private fun cleanText(raw: String): String {
-            val withoutActiveMarkup = raw
+            // Decode before stripping markup so encoded tags (including double-encoded
+            // tags left after XML parsing) cannot reappear in the plain-text result.
+            val decoded = decodeHtmlEntities(raw)
+            val withoutActiveMarkup = decoded
                 .replace(Regex("(?is)<\\s*(script|style)[^>]*>.*?<\\s*/\\s*\\1\\s*>"), " ")
                 .replace(Regex("(?is)<[^>]+>"), " ")
-            return decodeHtmlEntities(withoutActiveMarkup)
+            return withoutActiveMarkup
                 .replace(Regex("[\\p{Cntrl}&&[^\\r\\n\\t]]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
+        }
+
+        private fun findImageUrl(item: Element, description: String): String? {
+            val mediaNodes = item.getElementsByTagName("*")
+            for (index in 0 until mediaNodes.length) {
+                val node = mediaNodes.item(index) as? Element ?: continue
+                val localName = node.localName ?: node.tagName.substringAfter(':')
+                if (localName.equals("thumbnail", ignoreCase = true) ||
+                    localName.equals("content", ignoreCase = true) ||
+                    (localName.equals("enclosure", ignoreCase = true) && node.getAttribute("type").startsWith("image/", ignoreCase = true))
+                ) {
+                    safeHttpsUrl(node.getAttribute("url").ifBlank { node.getAttribute("href") })?.let { return it }
+                }
+            }
+            val decoded = decodeHtmlEntities(description)
+            val imgSrc = Regex("(?is)<\\s*img\\b[^>]*?\\bsrc\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                .find(decoded)?.groupValues?.getOrNull(1)
+            return safeHttpsUrl(imgSrc) ?: Regex("(?is)<\\s*img\\b[^>]*?\\bsrc\\s*=\\s*([^\\s>]+)")
+                .find(decoded)?.groupValues?.getOrNull(1)?.trim('"', '\'')?.let(::safeHttpsUrl)
+        }
+
+        private fun safeHttpsUrl(raw: String?): String? {
+            if (raw.isNullOrBlank() || raw.length > MAX_IMAGE_URL_CHARS) return null
+            val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() || uri.userInfo != null) return null
+            return uri.toASCIIString()
+        }
+
+        private fun safeRedirectUrl(fromUrl: String, location: String): String? {
+            val from = runCatching { java.net.URI(fromUrl) }.getOrNull() ?: return null
+            val next = runCatching { from.resolve(location.trim()) }.getOrNull() ?: return null
+            if (!next.scheme.equals("https", ignoreCase = true) ||
+                !next.host.equals("news.google.com", ignoreCase = true) ||
+                next.userInfo != null || !next.path.startsWith("/rss/")
+            ) return null
+            return next.toASCIIString()
         }
 
         private fun decodeHtmlEntities(text: String): String = Regex("&(#x[0-9a-fA-F]+|#\\d+|amp|lt|gt|quot|apos|nbsp);?")

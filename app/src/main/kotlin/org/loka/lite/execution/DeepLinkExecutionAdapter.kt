@@ -30,6 +30,10 @@ class DeepLinkExecutionAdapter(
             val res = localActionExecutor.openWhatsAppPrefill(activityContext, intent.contactQuery, intent.message, canReadContacts)
             verifier.verifyWhatsAppPrefill(intent.contactQuery, intent.message, res, resolution)
         }
+        is LokaIntent.OpenMaps -> {
+            val launched = localActionExecutor.openMaps(activityContext, intent.query)
+            verifier.verifyMapsSearch(intent.query, launched, resolution)
+        }
         else -> null
     }
 }

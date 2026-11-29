@@ -15,7 +15,8 @@ class IntentExecutionAdapter(
     fun execute(
         activityContext: Context,
         intent: LokaIntent,
-        resolution: CapabilityResolution
+        resolution: CapabilityResolution,
+        canReadContacts: Boolean = true
     ): ExecutionResult? = when (intent) {
         is LokaIntent.OpenApp -> {
             val launched = localActionExecutor.launchApp(
@@ -37,6 +38,10 @@ class IntentExecutionAdapter(
                 resolvedPackageName = resolution.matchedApp?.packageName
             )
             verifier.verifyInAppSearch(intent.appQuery, intent.query, res, ExecutionMethod.ANDROID_INTENT, resolution)
+        }
+        is LokaIntent.SendWhatsAppMessage -> {
+            val res = localActionExecutor.openWhatsAppPrefill(activityContext, intent.contactQuery, intent.message, canReadContacts)
+            verifier.verifyWhatsAppPrefill(intent.contactQuery, intent.message, res, resolution)
         }
         else -> null
     }

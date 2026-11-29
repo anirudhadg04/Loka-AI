@@ -13,7 +13,10 @@ class DynamicNluRouter(
     private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() }
 ) {
     private val devanagariRegex = Regex("[\u0900-\u097F]")
-    private val formatter = ResponseFormatter()
+    private val formatter = ResponseFormatter(
+        clock = { now().toInstant().toEpochMilli() },
+        zoneId = now().zone
+    )
 
     fun process(
         transcript: String,
@@ -25,12 +28,42 @@ class DynamicNluRouter(
         if (!isOnline || client == null) return localResult
 
         val remoteResult = runCatching {
-            val localTime = now().format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            val currentTime = now()
+            val localTime = currentTime.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
             client.understand(localResult.originalText, localTime)
                 .copy(originalText = localResult.originalText)
         }.getOrElse { return localResult }
 
-        return sanitizeLanguageConsistency(remoteResult, localResult)
+        return sanitizeLanguageConsistency(
+            preserveExplicitReminderTime(remoteResult, localResult.originalText),
+            localResult
+        )
+    }
+
+    /** Keep spoken wall-clock times in the device's timezone when the remote model supplies a bad offset. */
+    private fun preserveExplicitReminderTime(remote: ParsedUtterance, transcript: String): ParsedUtterance {
+        val reminders = remote.intents.withIndex().filter { it.value is LokaIntent.CreateReminder }
+        if (reminders.size != 1) return remote
+
+        val currentTime = now()
+        val parsedTime = RelativeTimeParser.parse(
+            transcript,
+            currentTime.toInstant().toEpochMilli(),
+            currentTime.zone
+        ) ?: return remote
+        val (index, reminder) = reminders.single()
+        val corrected = (reminder as LokaIntent.CreateReminder).copy(
+            triggerAtMillis = parsedTime.triggerAtMillis
+        )
+        if (corrected == reminder) return remote
+
+        val intents = remote.intents.toMutableList().apply { this[index] = corrected }
+        return remote.copy(
+            intent = intents.first(),
+            intents = intents,
+            formattedResponse = intents.joinToString(" ") { formatter.format(it, remote.languageMix) },
+            assistantReply = null
+        )
     }
 
     private fun sanitizeLanguageConsistency(
