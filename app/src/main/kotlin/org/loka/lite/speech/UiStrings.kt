@@ -2,6 +2,9 @@ package org.loka.lite.speech
 
 data class UiCopy(
     val greeting: String,
+    val play: String,
+    val copy: String,
+    val copied: String,
     val actionsTab: String,
     val chatTab: String,
     val ready: String,
@@ -27,6 +30,9 @@ object UiStrings {
     fun forLanguage(language: AssistantLanguage): UiCopy = when (language) {
         AssistantLanguage.ENGLISH -> UiCopy(
             greeting = "Namaskara!",
+            play = "Play",
+            copy = "Copy",
+            copied = "Copied to clipboard",
             actionsTab = "Actions",
             chatTab = "Chat",
             ready = "Ready",
@@ -49,6 +55,9 @@ object UiStrings {
         )
         AssistantLanguage.HINDI -> UiCopy(
             greeting = "नमस्कार!",
+            play = "चलाएँ",
+            copy = "कॉपी",
+            copied = "क्लिपबोर्ड पर कॉपी किया",
             actionsTab = "क्रियाएँ",
             chatTab = "चैट",
             ready = "तैयार",
@@ -71,6 +80,9 @@ object UiStrings {
         )
         AssistantLanguage.KANNADA -> UiCopy(
             greeting = "ನಮಸ್ಕಾರ!",
+            play = "ಪ್ಲೇ ಮಾಡಿ",
+            copy = "ನಕಲಿಸಿ",
+            copied = "ಕ್ಲಿಪ್‌ಬೋರ್ಡ್‌ಗೆ ನಕಲಿಸಲಾಗಿದೆ",
             actionsTab = "ಕ್ರಿಯೆಗಳು",
             chatTab = "ಚಾಟ್",
             ready = "ಸಿದ್ಧ",
@@ -93,6 +105,9 @@ object UiStrings {
         )
         AssistantLanguage.TAMIL -> UiCopy(
             greeting = "வணக்கம்!",
+            play = "இயக்கு",
+            copy = "நகலெடு",
+            copied = "கிளிப்போர்டுக்கு நகலெடுக்கப்பட்டது",
             actionsTab = "செயல்கள்",
             chatTab = "அரட்டை",
             ready = "தயார்",
@@ -115,6 +130,9 @@ object UiStrings {
         )
         AssistantLanguage.TELUGU -> UiCopy(
             greeting = "నమస్కారం!",
+            play = "ప్లే",
+            copy = "కాపీ",
+            copied = "క్లిప్‌బోర్డ్‌కు కాపీ చేయబడింది",
             actionsTab = "చర్యలు",
             chatTab = "చాట్",
             ready = "సిద్ధం",
@@ -137,6 +155,9 @@ object UiStrings {
         )
         AssistantLanguage.MALAYALAM -> UiCopy(
             greeting = "നമസ്കാരം!",
+            play = "പ്ലേ",
+            copy = "പകർത്തുക",
+            copied = "ക്ലിപ്പ്ബോർഡിലേക്ക് പകർത്തി",
             actionsTab = "പ്രവർത്തനങ്ങൾ",
             chatTab = "ചാറ്റ്",
             ready = "തയ്യാർ",
@@ -159,6 +180,9 @@ object UiStrings {
         )
         AssistantLanguage.MARATHI -> UiCopy(
             greeting = "नमस्कार!",
+            play = "प्ले",
+            copy = "कॉपी",
+            copied = "क्लिपबोर्डवर कॉपी केले",
             actionsTab = "क्रिया",
             chatTab = "चॅट",
             ready = "तयार",
@@ -181,6 +205,9 @@ object UiStrings {
         )
         AssistantLanguage.BENGALI -> UiCopy(
             greeting = "নমস্কার!",
+            play = "চালান",
+            copy = "কপি",
+            copied = "ক্লিপবোর্ডে কপি করা হয়েছে",
             actionsTab = "কাজ",
             chatTab = "চ্যাট",
             ready = "প্রস্তুত",
@@ -203,6 +230,9 @@ object UiStrings {
         )
         AssistantLanguage.GUJARATI -> UiCopy(
             greeting = "નમસ્કાર!",
+            play = "ચલાવો",
+            copy = "કૉપી",
+            copied = "ક્લિપબોર્ડ પર કૉપી કર્યું",
             actionsTab = "ક્રિયાઓ",
             chatTab = "ચેટ",
             ready = "તૈયાર",
@@ -225,6 +255,9 @@ object UiStrings {
         )
         AssistantLanguage.PUNJABI -> UiCopy(
             greeting = "ਸਤ ਸ੍ਰੀ ਅਕਾਲ!",
+            play = "ਚਲਾਓ",
+            copy = "ਕਾਪੀ",
+            copied = "ਕਲਿੱਪਬੋਰਡ 'ਤੇ ਕਾਪੀ ਕੀਤਾ",
             actionsTab = "ਕਾਰਵਾਈਆਂ",
             chatTab = "ਚੈਟ",
             ready = "ਤਿਆਰ",
@@ -247,6 +280,9 @@ object UiStrings {
         )
         AssistantLanguage.ODIA -> UiCopy(
             greeting = "ନମସ୍କାର!",
+            play = "ଚଲାନ୍ତୁ",
+            copy = "କପି",
+            copied = "କ୍ଲିପବୋର୍ଡରେ କପି ହେଲା",
             actionsTab = "କାର୍ଯ୍ୟ",
             chatTab = "ଚାଟ୍",
             ready = "ପ୍ରସ୍ତୁତ",

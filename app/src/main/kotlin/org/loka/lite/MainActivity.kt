@@ -169,6 +169,7 @@ class MainActivity : Activity() {
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
+    private lateinit var responseActionsLayout: LinearLayout
     private lateinit var stopSpeechButton: ImageButton
     private lateinit var newsResultsLayout: LinearLayout
     private lateinit var notesButton: Button
@@ -185,6 +186,9 @@ class MainActivity : Activity() {
     private var micPulseAnimator: ObjectAnimator? = null
     private lateinit var connectivityManager: ConnectivityManager
     private val actionResponseFormatter = ResponseFormatter()
+    private var lastActionReplyText = ""
+    private var lastActionReplyMix = LanguageMix.ENGLISH
+    private var lastActionSpeechLanguageCode: String? = null
     private var pendingActionSequence: ActionSequence? = null
     private var awaitingDeleteConfirmation: Boolean = false
     private val clarificationSession = ClarificationSession()
@@ -276,6 +280,9 @@ class MainActivity : Activity() {
                 } else {
                     intentSummaryText.visibility = View.GONE
                     responseText.text = message
+                    lastActionReplyText = message
+                    lastActionReplyMix = LanguageMix.ENGLISH
+                    lastActionSpeechLanguageCode = preferredSpeechLanguage()
                 }
                 voiceResponder.speak(
                     message,
@@ -531,6 +538,13 @@ class MainActivity : Activity() {
         })
         responseRow.addView(stopSpeechButton, LinearLayout.LayoutParams(dp(44), dp(44)))
         card.addView(responseRow, matchWidthWrap())
+        responseActionsLayout = createMessageActionRow(
+            onPlay = { replayLastActionReply() },
+            onCopy = { copyMessageToClipboard(lastActionReplyText) }
+        ).apply {
+            visibility = View.GONE
+        }
+        card.addView(responseActionsLayout, matchWidthWrap())
         newsResultsLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -769,6 +783,8 @@ class MainActivity : Activity() {
             responseText.text = copy.initialPrompt
         }
         if (::statusText.isInitialized) renderState()
+        if (::responseActionsLayout.isInitialized) updateMessageActionRowLabels(responseActionsLayout)
+        if (::chatMessagesLayout.isInitialized) renderChatMessages()
     }
 
     private fun showLanguagePicker() {
@@ -872,6 +888,7 @@ class MainActivity : Activity() {
 
     private fun startListening() {
         voiceResponder.stop()
+        lastActionReplyText = ""
         recordingState = RecordingState.LISTENING
         transcriptText.visibility = View.VISIBLE
         transcriptText.text = "Listening…"
@@ -903,6 +920,7 @@ class MainActivity : Activity() {
             handleDeleteConfirmationReply(transcript, sttLanguageCode)
             return
         }
+        lastActionReplyText = ""
         val activeClarification = clarificationSession.pending
         val effectiveTranscript: String
         val effectiveLangCode: String?
@@ -961,6 +979,9 @@ class MainActivity : Activity() {
         sttLanguageCode: String?,
         displayTranscript: String = result.originalText
     ) {
+        lastActionReplyText = result.formattedResponse
+        lastActionReplyMix = result.languageMix
+        lastActionSpeechLanguageCode = sttLanguageCode ?: preferredSpeechLanguage()
         transcriptText.visibility = View.VISIBLE
         transcriptText.text = "“$displayTranscript”"
         intentSummaryText.visibility = View.VISIBLE
@@ -1033,6 +1054,9 @@ class MainActivity : Activity() {
                     )
                     val combined = (sequence.responses + prompt).joinToString(" ")
                     responseText.text = combined
+                    lastActionReplyText = combined
+                    lastActionReplyMix = sequence.utterance.languageMix
+                    lastActionSpeechLanguageCode = sequence.sttLanguageCode ?: preferredSpeechLanguage()
                     voiceResponder.speak(
                         prompt,
                         sequence.utterance.languageMix,
@@ -1057,6 +1081,9 @@ class MainActivity : Activity() {
         } else {
             sequence.responses.joinToString(" ")
         }
+        lastActionReplyText = spokenResponse
+        lastActionReplyMix = sequence.utterance.languageMix
+        lastActionSpeechLanguageCode = sequence.sttLanguageCode ?: preferredSpeechLanguage()
         val newsQuery = sequence.actions.filterIsInstance<LokaIntent.GetNews>().firstOrNull()?.query
         responseText.text = if (newsQuery != null && newsResultsLayout.visibility == View.VISIBLE) {
             ResponseFormatter.newsHeader(
@@ -2157,6 +2184,13 @@ class MainActivity : Activity() {
         if (listening) startMicPulse() else stopMicPulse()
         if (::chatMicButton.isInitialized) {
             chatMicButton.isEnabled = recordingState != RecordingState.PROCESSING
+        }
+        if (::responseActionsLayout.isInitialized) {
+            responseActionsLayout.visibility = if (
+                activeTab == WorkspaceTab.ACTIONS &&
+                recordingState == RecordingState.READY &&
+                lastActionReplyText.isNotBlank()
+            ) View.VISIBLE else View.GONE
             chatMicButton.alpha = if (recordingState == RecordingState.PROCESSING) 0.55f else 1f
             chatMicButton.setImageResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic)
             chatMicButton.background = getDrawable(
@@ -2327,8 +2361,94 @@ class MainActivity : Activity() {
             maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
             setBackgroundResource(if (isUser) R.drawable.chat_bubble_user else R.drawable.chat_bubble_assistant)
         }
-        wrapper.addView(bubble)
+        val messageColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        messageColumn.addView(bubble, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        if (!isUser) {
+            messageColumn.addView(createMessageActionRow(
+                onPlay = { replayChatMessage(entry.text) },
+                onCopy = { copyMessageToClipboard(entry.text) }
+            ), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            })
+        }
+        wrapper.addView(messageColumn)
         return wrapper
+    }
+
+    private fun createMessageActionRow(onPlay: () -> Unit, onCopy: () -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(messageActionButton("play", onPlay))
+            addView(messageActionButton("copy", onCopy),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(8)
+                })
+        }
+        updateMessageActionRowLabels(row)
+        return row
+    }
+
+    private fun messageActionButton(actionName: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_teal_dark))
+            gravity = Gravity.CENTER
+            minHeight = dp(34)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = getDrawable(R.drawable.loka_pill_button)
+            isClickable = true
+            isFocusable = true
+            tag = actionName
+            setOnClickListener { action() }
+        }
+
+    private fun updateMessageActionRowLabels(row: LinearLayout) {
+        val copy = uiCopy()
+        for (index in 0 until row.childCount) {
+            val button = row.getChildAt(index) as? TextView ?: continue
+            val isPlay = button.tag == "play"
+            val label = if (isPlay) copy.play else copy.copy
+            button.text = if (isPlay) "▶ $label" else "▣ $label"
+            button.contentDescription = if (isPlay) "$label message" else "$label entire message"
+        }
+    }
+
+    private fun replayLastActionReply() {
+        if (lastActionReplyText.isBlank()) return
+        voiceResponder.speak(
+            lastActionReplyText,
+            lastActionReplyMix,
+            isOnline,
+            lastActionSpeechLanguageCode ?: preferredSpeechLanguage()
+        )
+    }
+
+    private fun replayChatMessage(text: String) {
+        val mix = resolveReplyMix(text, null, LanguageMix.ENGLISH)
+        val speechLanguage = if (LanguageMixDetector.isDeliberatelyMixed(text)) {
+            when (mix) {
+                LanguageMix.HINGLISH -> AssistantLanguage.HINDI.code
+                LanguageMix.KANNADA_ENGLISH -> AssistantLanguage.KANNADA.code
+                LanguageMix.ENGLISH -> selectedAssistantLanguage.code
+            }
+        } else {
+            selectedAssistantLanguage.code
+        }
+        voiceResponder.speak(text, mix, isOnline, speechLanguage)
+    }
+
+    private fun copyMessageToClipboard(text: String) {
+        if (text.isBlank()) return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("LOKA message", text))
+        Toast.makeText(this, uiCopy().copied, Toast.LENGTH_SHORT).show()
     }
 
     private fun sendChatMessage(
