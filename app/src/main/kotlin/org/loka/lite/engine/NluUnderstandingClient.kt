@@ -136,18 +136,36 @@ class DynamicNluRouter(
                 preferredLanguage
             )
             if (hasForeignScript && !LanguageMixDetector.isDeliberatelyMixed(local.originalText)) {
-                val fallback = formatter.format(
-                    LokaIntent.Unknown(""),
-                    local.languageMix,
-                    preferredLanguage,
-                    mirrorMixedLanguage = false
-                )
-                val fallbackIntent = LokaIntent.Unknown(fallback)
+                val safeIntents = remote.intents.map { intent ->
+                    when {
+                        intent is LokaIntent.DirectAnswer &&
+                            OfflineLanguageNormalizer.containsForeignNativeScript(intent.reply, preferredLanguage) ->
+                            LokaIntent.DirectAnswer(
+                                org.loka.lite.speech.AssistantReplyStrings
+                                    .forLanguage(preferredLanguage).unknownFallback
+                            )
+                        intent is LokaIntent.Clarify &&
+                            OfflineLanguageNormalizer.containsForeignNativeScript(intent.promptInUserMix, preferredLanguage) ->
+                            LokaIntent.Clarify(
+                                org.loka.lite.speech.AssistantReplyStrings
+                                    .forLanguage(preferredLanguage).unknownFallback
+                            )
+                        else -> intent
+                    }
+                }
+                val safeReply = safeIntents.joinToString(" ") {
+                    formatter.format(
+                        it,
+                        local.languageMix,
+                        preferredLanguage,
+                        mirrorMixedLanguage = false
+                    )
+                }
                 return remote.copy(
                     languageMix = local.languageMix,
-                    intent = fallbackIntent,
-                    intents = listOf(fallbackIntent),
-                    formattedResponse = fallback,
+                    intent = safeIntents.first(),
+                    intents = safeIntents,
+                    formattedResponse = safeReply,
                     assistantReply = null
                 )
             }

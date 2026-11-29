@@ -134,6 +134,7 @@ class SarvamNluClient(
         slots must contain string fields title, trigger_iso, content, app_query, contact_query,
         message, and query. Use empty strings for unused fields.
         For CREATE_REMINDER, put an ISO-8601 date-time with UTC offset in trigger_iso, and set title to a concise, contextual alarm/reminder label (for example, "Call Mom", "Take medicine", "Wake up") without filler words like "set", "alarm", "reminder", or "remind me".
+        Understand reminder intent from the whole sentence, including conversational framing: "Set an alarm at five thirty p.m. tomorrow saying I have a birthday party to attend" means a reminder tomorrow at 5:30 PM with that party as its title. Text after words like "saying" can be the reminder content, not a separate request. Resolve spoken times and relative dates from the supplied local date-time.
         For DELETE_NOTE or DELETE_REMINDER, put a short description using the user's meaningful subject words
         in query (or "all" only when they clearly ask to delete everything). Do not require the user to quote
         the saved item's exact wording; ignore command filler such as "delete the note about". Saved notes and
