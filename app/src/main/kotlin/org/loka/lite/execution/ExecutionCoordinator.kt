@@ -54,10 +54,11 @@ class ExecutionCoordinator(
         return when (method) {
             ExecutionMethod.INTEGRATION_API -> integrationAdapter.execute(intent, resolution, formattedResponse)
                 ?: ExecutionResult(ExecutionOutcomeStatus.UNSUPPORTED, "Unsupported integration action.", method, resolution)
-            ExecutionMethod.ANDROID_INTENT -> intentAdapter.execute(activityContext, intent, resolution)
+            ExecutionMethod.ANDROID_INTENT -> intentAdapter.execute(activityContext, intent, resolution, canReadContacts)
+                ?: deepLinkAdapter.execute(activityContext, intent, resolution, canReadContacts)
                 ?: ExecutionResult(ExecutionOutcomeStatus.UNSUPPORTED, "Unsupported intent action.", method, resolution)
             ExecutionMethod.DEEP_LINK -> deepLinkAdapter.execute(activityContext, intent, resolution, canReadContacts)
-                ?: intentAdapter.execute(activityContext, intent, resolution)
+                ?: intentAdapter.execute(activityContext, intent, resolution, canReadContacts)
                 ?: ExecutionResult(ExecutionOutcomeStatus.UNSUPPORTED, "Unsupported deep link action.", method, resolution)
             ExecutionMethod.BOUNDED_ACCESSIBILITY -> if (intent is LokaIntent.UiAutomate) {
                 accessibilityAdapter.prepareExecution(intent, resolution)

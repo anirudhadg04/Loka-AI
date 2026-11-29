@@ -23,12 +23,12 @@ LOKA Lite detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_EN
 | **Reminders** | *"Naale morning 10 gantege Mom ge call maadbeku, reminder haaku"* | Saves reminder in SQLite (`LokaDatabase`) and schedules a real notification via `AlarmManager` |
 | **Notes** | *"Remember, buy milk and bread"* | Saves a persistent local note viewable in-app across restarts |
 | **Dynamic App Control** | *"Open Camera"* / *"Open Play Store and search Hi"* | `DeviceCapabilityManager` and `AppInventoryScanner` discover visible installed apps and capabilities on the current phone; `CapabilityResolver` and `ExecutionCoordinator` select APIs, intents (`ACTION_SEARCH`, `geo:`, `MAIN`), or deep links (`market://search`, YouTube, Spotify, browsers, Amazon, Flipkart) and verify execution |
-| **Goal-Oriented App Navigation** | *"Open Malwarebytes and click Scan Now"* / *"Find my battery usage"* | Under `PRIVATE_DEV`/`ENTERPRISE` policy with the user-enabled Accessibility Agent, captures up to 100 sanitized controls, plans up to 8 steps, executes dynamic per-control `dispatchGesture` taps/scrolls (with `ACTION_CLICK` fallback), verifies visible evidence, and pauses for confirmation only on delete/remove actions (while blocking sensitive banking/UPI/password screens) |
+| **Goal-Oriented App Navigation** | *"Open Malwarebytes and click Scan Now"* / *"Find my battery usage"* | Under `PRIVATE_DEV`/`ENTERPRISE` policy with the user-enabled Accessibility Agent, rescans up to 120 sanitized controls for up to 24 steps, follows nested app screens dynamically, and leaves Send/Submit controls for the user (while blocking sensitive banking/UPI/password screens) |
 | **WhatsApp Message Draft** | *"Open WhatsApp tell Amma hello"* | Looks up contact locally (`READ_CONTACTS`) and opens a `wa.me` pre-fill (user taps Send) |
 | **Nearest Places (Maps)** | *"Nearest medical store"* | Opens Android Maps search (`geo:0,0?q=...`) |
 | **Dynamic Q&A** | *"What is today's date and time?"* | Answers everyday questions naturally in the user's language mix (`sarvam-105b-conversations`) |
 | **Compound Multi-Tasking** | *"Remember buy milk and remind me at 7 to call Mom"* | Splits and executes multiple local actions sequentially |
-| **Live News** | *"What's happening in Bengaluru today?"* | Fetches a query-specific Google News RSS feed through an isolated gateway, reads up to three plain-text headlines, and logs the exact query/URL |
+| **Live News** | *"What's happening in Bengaluru today?"* | Fetches up to ten stories through an isolated Google News RSS gateway, shows clickable image cards, and offers a popup for the full list |
 
 ---
 

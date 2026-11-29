@@ -32,7 +32,8 @@ flowchart TD
 
     NLU -->|GetNews(query) only| News["RestrictedNewsGateway.kt<br/>Fixed HTTPS RSS endpoint · Sanitized query"]
     LocalEngine -->|GetNews(query) only| News
-    News -->|Plain-text headlines and summaries only| VoiceOut
+    News -->|Headline, summary, publisher text| VoiceOut
+    News -->|Optional HTTPS thumbnails| UI
 
     Exec --> DB[("LokaDatabase.kt (SQLite)<br/>Notes & Reminders")]
     Exec --> Alarms["ReminderAlarmReceiver.kt<br/>AlarmManager Notifications"]
@@ -42,7 +43,7 @@ flowchart TD
     VoiceOut --> User
 ```
 
-*The Stage 5 `RestrictedNewsGateway` handles only `GetNews(query)` and passes extracted plain text to `VoiceResponder`.*
+*The Stage 5 `RestrictedNewsGateway` handles only `GetNews(query)`, passes story text to `VoiceResponder`, and supplies optional HTTPS thumbnails for the in-app news rows.*
 
 ---
 
@@ -70,13 +71,14 @@ flowchart TD
   - `CapabilityResolver.kt` — Distinguishes installed, known, available, authorized, and executable capabilities and detects missing prerequisite integrations.
   - `ExecutionCoordinator.kt`, `ExecutionStrategySelector.kt`, `ExecutionVerifier.kt`, `ExecutionEvidence.kt`, and execution adapters (`IntegrationExecutionAdapter.kt`, `IntentExecutionAdapter.kt`, `DeepLinkExecutionAdapter.kt`, `AccessibilityExecutionAdapter.kt`) — Select `INTEGRATION_API > ANDROID_INTENT > DEEP_LINK > BOUNDED_ACCESSIBILITY` and verify postconditions before reporting success.
   - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch, `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
-- `LokaAccessibilityService.kt` + `UiAutomationModels.kt` — Optional user-enabled, bounded UI observation/action layer. It exposes sanitized nodes, performs dynamic per-control `dispatchGesture` taps/scrolls (with `ACTION_CLICK` fallback), rejects sensitive packages/prompts, enforces the 8-step and repeat-action limits, restricts confirmation prompts strictly to delete/remove actions, and verifies visible completion evidence.
+- `LokaAccessibilityService.kt` + `UiAutomationModels.kt` — Optional user-enabled, bounded UI observation/action layer. It rescans the active app after each step, exposes sanitized node context/regions/bounds, and performs dynamic per-control gestures (with `ACTION_CLICK` fallback). It rejects sensitive packages/prompts, enforces a 24-step and repeat-action limit, preserves the user as the final Send/Submit/Post/Share decision, and verifies visible completion evidence.
 - `SarvamNluClient.chooseNextUiStep` — Stateless per-screen planner. It receives only the current user goal, compact visible node summaries, and minimal action history; third-party screen text is treated as untrusted input.
   - `LokaDatabase.kt` — Local SQLite storage (`NoteEntity`, `ReminderEntity`).
   - `ReminderAlarmReceiver.kt` — `BroadcastReceiver` firing local reminder notifications.
 - **`news/`**:
-  - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, does not follow redirects, caps feed size, and disables DTD/external-entity processing. It extracts plain-text headline/summary pairs and returns the exact query and URL for the Gateway Log.
-- **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. It sends only extracted plain text to the response/TTS path. RSS content is never fed to `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
+  - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, follows only bounded HTTPS redirects that remain on the Google News RSS path, caps feed size and item lengths, and rejects DTD/external-entity declarations. It returns bounded headline, summary, publisher, article URL, and optional HTTPS image URL metadata for up to ten items.
+  - `NewsImageLoader.kt` — Fetches optional news thumbnails over HTTPS, rejects local/private hosts, follows at most three validated HTTPS redirects, and caps image responses at 2 MiB.
+- **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. Headline, summary, and publisher text go to the response/TTS path; image URLs are used only by `NewsImageLoader` for the visible story rows. RSS content is never fed to `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
 
 ---
 
@@ -111,7 +113,7 @@ sealed class LokaIntent {
 | :--- | :--- |
 | **Private memory leaked to cloud** | `SarvamSpeechClient` and `SarvamNluClient` are stateless; `LokaDatabase` notes, reminders, and `ContactsContract` numbers never leave the device. |
 | **Ephemeral audio files** | Temporary `.wav` clips for both STT and TTS are deleted immediately after upload/playback. |
-| **Unauthorized device actions** | No root or shell execution. In-app UI automation is limited to the user-enabled `LokaAccessibilityService`, validated accessible nodes, the active user goal, a step limit, sensitive-screen blocks, and separate confirmation for consequential actions. |
+| **Unauthorized device actions** | No root or shell execution. In-app UI automation is limited to the user-enabled `LokaAccessibilityService`, validated accessible nodes, the active user goal, a step limit, sensitive-screen blocks, delete/remove confirmation, and a user-operated final Send/Submit/Post/Share control. |
 | **Auto-sending messages** | WhatsApp opens `wa.me` pre-fill only; user always reviews and taps Send. |
 | **API key exposure** | `SARVAM_API_KEY` is read from gitignored `.env` into `BuildConfig` at build time. |
 | **News request privacy / SSRF** | `RestrictedNewsGateway` takes only a sanitized query and builds a URL on one fixed HTTPS host/path. Redirects are disabled; no user-supplied URL or private local data can be sent. Gateway Log exposes the exact query and URL. |

@@ -22,10 +22,8 @@ class LokaAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val packageName = event?.packageName?.toString().orEmpty()
-        val systemSurface = packageName.contains("systemui", true) || packageName.contains("launcher", true) ||
-            packageName.contains("keyboard", true) || packageName.contains("inputmethod", true)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            packageName.isNotBlank() && packageName != this.packageName && !systemSurface
+            packageName.isNotBlank() && packageName != this.packageName && !isSystemSurface(packageName)
         ) lastExternalPackage = packageName
         synchronized(eventMonitor) {
             eventGeneration++
@@ -46,8 +44,10 @@ class LokaAccessibilityService : AccessibilityService() {
     }
 
     fun foregroundPackageName(): String? {
-        val current = rootInActiveWindow?.packageName?.toString()?.takeIf(String::isNotBlank)
-        if (current != null && current != packageName) {
+        val current = contentRoot()?.packageName?.toString()?.takeIf {
+            it.isNotBlank() && it != packageName && !isSystemSurface(it)
+        }
+        if (current != null) {
             lastExternalPackage = current
             return current
         }
@@ -57,7 +57,7 @@ class LokaAccessibilityService : AccessibilityService() {
     fun captureScreenNodes(): ScreenSnapshot? = runCatching { captureScreenNodesSafely() }.getOrNull()
 
     private fun captureScreenNodesSafely(): ScreenSnapshot? {
-        val root = rootInActiveWindow ?: return null
+        val root = contentRoot() ?: return null
         val pkg = root.packageName?.toString().orEmpty()
         if (pkg.isBlank()) return null
         if (pkg != packageName) lastExternalPackage = pkg
@@ -68,6 +68,33 @@ class LokaAccessibilityService : AccessibilityService() {
         val pairs = collectNodePairs(root)
         return ScreenSnapshot(pkg, pairs.map { it.second })
     }
+
+    /** Prefer an app window when the IME or system chrome temporarily owns the active window. */
+    private fun contentRoot(): AccessibilityNodeInfo? {
+        val activeRoot = rootInActiveWindow
+        val activePackage = activeRoot?.packageName?.toString().orEmpty()
+        if (activeRoot != null && !isImeSurface(activePackage)) return activeRoot
+
+        val appWindow = runCatching {
+            windows.asSequence()
+                .filter { window ->
+                    val windowPackage = window.root?.packageName?.toString().orEmpty()
+                    window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        windowPackage.isNotBlank() && windowPackage != packageName && !isSystemSurface(windowPackage)
+                }
+                .sortedByDescending { window -> (if (window.isActive) 2 else 0) + (if (window.isFocused) 1 else 0) }
+                .firstOrNull()
+                ?.root
+        }.getOrNull()
+        return appWindow ?: activeRoot
+    }
+
+    private fun isImeSurface(packageName: String): Boolean =
+        packageName.contains("keyboard", true) || packageName.contains("inputmethod", true) ||
+            packageName.contains(".ime", true)
+
+    private fun isSystemSurface(packageName: String): Boolean = isImeSurface(packageName) ||
+        packageName.contains("systemui", true) || packageName.contains("launcher", true)
 
     /** Waits for accessibility events to settle, then returns a fresh snapshot. Must be called off main. */
     fun awaitScreenUpdate(previousFingerprint: String?, timeoutMillis: Long = DEFAULT_SETTLE_TIMEOUT_MS): ScreenSnapshot? {
@@ -132,8 +159,9 @@ class LokaAccessibilityService : AccessibilityService() {
         val liveSnapshot = captureScreenNodes() ?: return false
         if (liveSnapshot.blockedSensitiveApp) return false
         if (UiAutomationPolicy.isSensitiveScreen(liveSnapshot)) return false
+        if (liveSnapshot.fingerprint != expectedFingerprint) return false
         if (actionType == UiActionType.BACK) return performGlobalAction(GLOBAL_ACTION_BACK)
-        val root = rootInActiveWindow ?: return false
+        val root = contentRoot() ?: return false
         val nodes = collectNodePairs(root).map { it.first }
         val target = resolveLiveTarget(nodes, nodeId, expectedResourceId, expectedText) ?: return false
         if (!target.isVisibleToUser || !target.isEnabled || target.isPassword) return false
@@ -142,15 +170,22 @@ class LokaAccessibilityService : AccessibilityService() {
             UiActionType.CLICK -> clickNodeOrClickableParent(target)
             UiActionType.TYPE -> {
                 if (inputText.isNullOrEmpty() || inputText.length > MAX_TYPE_LENGTH) return false
-                var editTarget: AccessibilityNodeInfo? = if (target.isEditable) target else findEditableDescendant(target)
+                val targetContext = listOfNotNull(
+                    nodeLabel(target),
+                    target.viewIdResourceName?.substringAfterLast('/')?.substringAfterLast(':'),
+                    if (android.os.Build.VERSION.SDK_INT >= 26) target.hintText?.toString() else null
+                ).joinToString(" ")
+                val localEditable = findEditableDescendants(target)
+                var editTarget: AccessibilityNodeInfo? = when {
+                    target.isEditable -> target
+                    localEditable.size == 1 -> localEditable.single()
+                    else -> null
+                }
                 if (editTarget == null && (target.isClickable || hasClickableAncestor(target))) {
-                    clickNodeOrClickableParent(target)
+                    if (!clickNodeOrClickableParent(target)) return false
                     Thread.sleep(350L)
-                    val refreshedRoot = rootInActiveWindow ?: return false
-                    editTarget = collectNodePairs(refreshedRoot)
-                        .map { it.first }
-                        .firstOrNull { it.isEditable && it.isVisibleToUser && !it.isPassword }
-                        ?: findEditableDescendant(refreshedRoot)
+                    val refreshedRoot = contentRoot() ?: return false
+                    editTarget = findRelevantEditable(refreshedRoot, targetContext)
                 }
                 val finalTarget = editTarget ?: return false
                 finalTarget.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -178,11 +213,11 @@ class LokaAccessibilityService : AccessibilityService() {
         val interactive = mutableListOf<Pair<AccessibilityNodeInfo, UiNodeSummary>>()
         val passive = mutableListOf<Pair<AccessibilityNodeInfo, UiNodeSummary>>()
         val seen = mutableSetOf<String>()
-        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Boolean>>()
-        queue.add(root to false)
+        val queue = ArrayDeque<Triple<AccessibilityNodeInfo, Boolean, String?>>()
+        queue.add(Triple(root, false, null))
         var visited = 0
         while (queue.isNotEmpty() && visited < MAX_TRAVERSED_NODES && (interactive.size + passive.size) < MAX_CANDIDATE_NODES) {
-            val (node, parentInWeb) = queue.removeFirst()
+            val (node, parentInWeb, parentText) = queue.removeFirst()
             visited++
             val inWeb = parentInWeb || node.className?.toString()?.contains("WebView", ignoreCase = true) == true
             val editable = node.isEditable
@@ -202,7 +237,7 @@ class LokaAccessibilityService : AccessibilityService() {
                 node.getBoundsInScreen(bounds)
                 val key = listOf(
                     resourceId.orEmpty(), safeLabel, safeHint.orEmpty(), node.className?.toString().orEmpty(),
-                    bounds.left.toString(), bounds.top.toString(), bounds.right.toString(), bounds.bottom.toString()
+                    parentText.orEmpty(), bounds.left.toString(), bounds.top.toString(), bounds.right.toString(), bounds.bottom.toString()
                 ).joinToString("|")
                 if (seen.add(key)) {
                     val region = when {
@@ -228,7 +263,8 @@ class LokaAccessibilityService : AccessibilityService() {
                         password = false,
                         bounds = ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
                         region = region,
-                        inWebView = inWeb
+                        inWebView = inWeb,
+                        parentText = parentText?.take(100)
                     )
                     if (isInteractive || summary.clickable) {
                         interactive += node to summary
@@ -238,7 +274,9 @@ class LokaAccessibilityService : AccessibilityService() {
                 }
             }
             for (index in 0 until node.childCount) {
-                node.getChild(index)?.let { queue.addLast(it to inWeb) }
+                node.getChild(index)?.let { child ->
+                    queue.addLast(Triple(child, inWeb, safeLabel.takeIf(String::isNotBlank) ?: parentText))
+                }
             }
         }
         return (interactive + passive)
@@ -246,19 +284,47 @@ class LokaAccessibilityService : AccessibilityService() {
             .mapIndexed { index, (node, summary) -> node to summary.copy(id = index) }
     }
 
-    private fun findEditableDescendant(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findEditableDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
+        val editable = mutableListOf<AccessibilityNodeInfo>()
         var visited = 0
         while (queue.isNotEmpty() && visited < 200) {
             val node = queue.removeFirst()
             visited++
-            if (node.isEditable && node.isVisibleToUser && !node.isPassword) return node
+            if (node.isEditable && node.isVisibleToUser && !node.isPassword) editable += node
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let(queue::addLast)
             }
         }
-        return null
+        return editable
+    }
+
+    private fun findRelevantEditable(
+        root: AccessibilityNodeInfo,
+        targetContext: String
+    ): AccessibilityNodeInfo? {
+        val candidates = collectNodePairs(root).filter { (node, _) ->
+            node.isEditable && node.isVisibleToUser && !node.isPassword
+        }
+        if (candidates.size == 1) return candidates.single().first
+        if (candidates.isEmpty()) return null
+
+        val contextTokens = Regex("[\\p{L}\\p{N}]{3,}")
+            .findAll(targetContext)
+            .map { it.value.lowercase() }
+            .filterNot { it in setOf("button", "field", "input", "text", "view", "edit") }
+            .toSet()
+        if (contextTokens.isEmpty()) return null
+        val ranked = candidates.map { (node, summary) ->
+            val candidateLabel = listOfNotNull(
+                nodeLabel(node), summary.hint, summary.resourceId, summary.parentText
+            ).joinToString(" ").lowercase()
+            node to contextTokens.count { token -> candidateLabel.contains(token) }
+        }.filter { it.second > 0 }.sortedByDescending { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        if (ranked.getOrNull(1)?.second == best.second) return null
+        return best.first
     }
 
     private fun resolveLiveTarget(

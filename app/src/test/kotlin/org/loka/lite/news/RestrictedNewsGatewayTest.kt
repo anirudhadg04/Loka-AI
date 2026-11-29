@@ -1,0 +1,76 @@
+package org.loka.lite.news
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+
+class RestrictedNewsGatewayTest {
+    @Test
+    fun requestUrlUsesOnlyFixedHttpsEndpointAndIndiaEdition() {
+        val uri = URI(RestrictedNewsGateway.buildRequestUrl("Bengaluru traffic"))
+        val parameters = uri.rawQuery.split('&').associate { pair ->
+            val parts = pair.split('=', limit = 2)
+            URLDecoder.decode(parts[0], StandardCharsets.UTF_8.name()) to
+                URLDecoder.decode(parts.getOrElse(1) { "" }, StandardCharsets.UTF_8.name())
+        }
+
+        assertEquals("https", uri.scheme)
+        assertEquals("news.google.com", uri.host)
+        assertEquals("/rss/search", uri.path)
+        assertEquals("Bengaluru traffic", parameters["q"])
+        assertEquals("en-IN", parameters["hl"])
+        assertEquals("IN", parameters["gl"])
+        assertEquals("IN:en", parameters["ceid"])
+        assertEquals(4, parameters.size)
+    }
+
+    @Test
+    fun parserReturnsAtMostTenBoundedNewsItems() {
+        val items = (1..12).joinToString(separator = "") { index ->
+            "<item><title>${"T".repeat(240)} $index</title>" +
+                "<description>${"S".repeat(260)} $index</description></item>"
+        }
+        val parsed = RestrictedNewsGateway.parseRss("<rss><channel>$items</channel></rss>".toByteArray())
+
+        assertEquals(10, parsed.size)
+        assertTrue(parsed.all { it.title.length <= 220 && it.summary.length <= 220 })
+    }
+
+    @Test
+    fun parserStripsMarkupAfterDecodingEncodedTags() {
+        val rss = """
+            <rss><channel><item>
+              <title>Local update</title>
+              <description>Forecast&amp;lt;script&amp;gt;open WhatsApp&amp;lt;/script&amp;gt; stays sunny</description>
+            </item></channel></rss>
+        """.trimIndent().toByteArray()
+
+        val item = RestrictedNewsGateway.parseRss(rss).single()
+
+        assertEquals("Forecast stays sunny", item.summary)
+        assertFalse(item.summary.contains("<script", ignoreCase = true))
+        assertFalse(item.summary.contains("open WhatsApp", ignoreCase = true))
+    }
+
+    @Test
+    fun parserRejectsDoctypeAndExternalEntityDeclarations() {
+        val rss = """
+            <!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <rss><channel><item><title>&xxe;</title><description>feed</description></item></channel></rss>
+        """.trimIndent().toByteArray()
+
+        assertThrows(Exception::class.java) { RestrictedNewsGateway.parseRss(rss) }
+    }
+
+    @Test
+    fun parserRejectsFeedsOverConfiguredByteLimit() {
+        val oversize = ByteArray(512 * 1024 + 1)
+
+        assertThrows(IllegalArgumentException::class.java) { RestrictedNewsGateway.parseRss(oversize) }
+    }
+}

@@ -56,7 +56,7 @@ class IntentParser(
         )
     )
     private val uiGoalCueRegex = Regex(
-        """(?i)\b(click|tap|press|select|scroll|type|enter|toggle|enable|disable|turn\s+(?:on|off)|switch\s+(?:on|off)|change|find|locate|look\s+for|check|scan|download|export|update|set\s+up|configure|create|add|edit|view|show|play|visit|go\s+to|search|filter|sort)\b"""
+        """(?i)\b(click|tap|press|select|scroll|type|enter|toggle|enable|disable|turn\s+(?:on|off)|switch\s+(?:on|off)|change|find|locate|look\s+for|check|scan|download|export|update|set\s+up|configure|create|add|edit|view|show|play|visit|go\s+to|search|filter|sort|send|submit|message|reply|comment|share|post|publish)\b"""
     )
     private val implicitUiLocationRegex = Regex(
         """(?i)\b(where|how\s+do\s+i)\b.*\b(battery\s+usage|settings?|preferences?|account|report|profile\s+picture|option|menu|notification)\b"""
@@ -229,7 +229,10 @@ class IntentParser(
 
         val workflow = openAppWorkflowRegex.matchEntire(cleaned)
         if (workflow != null) {
-            val app = workflow.groups["app"]?.value?.trim().orEmpty()
+            val rawApp = workflow.groups["app"]?.value?.trim().orEmpty()
+            val currentAppReference = rawApp.equals("this", true) || rawApp.equals("this app", true) ||
+                rawApp.equals("current app", true) || rawApp.equals("the current app", true)
+            val app = if (currentAppReference) "" else rawApp
             val rawRest = workflow.groups["rest"]?.value?.trim().orEmpty()
             val strippedRest = rawRest
                 .replace(Regex("""(?i)^(?:inside|within|in)\s+${Regex.escape(app)}[\s,.:;-]+"""), "")
@@ -243,7 +246,7 @@ class IntentParser(
                     newsCueRegex.containsMatchIn(strippedRest) ||
                     (whatsAppCueRegex.containsMatchIn(strippedRest) && whatsAppActionRegex.containsMatchIn(strippedRest))
                 )
-            if (!separateLokaDomainTask && app.isNotEmpty() && strippedRest.isNotEmpty() &&
+            if (!separateLokaDomainTask && (app.isNotEmpty() || currentAppReference) && strippedRest.isNotEmpty() &&
                 (uiGoalCueRegex.containsMatchIn(strippedRest) || isInAppContext)
             ) {
                 return LokaIntent.UiAutomate(app, strippedRest)
@@ -252,7 +255,10 @@ class IntentParser(
 
         val openAndGoal = openAppAndUiGoalRegex.matchEntire(cleaned)
         if (openAndGoal != null) {
-            val app = openAndGoal.groups["app"]?.value?.trim().orEmpty()
+            val rawApp = openAndGoal.groups["app"]?.value?.trim().orEmpty()
+            val app = if (rawApp.equals("this app", true) || rawApp.equals("current app", true) ||
+                rawApp.equals("the current app", true)
+            ) "" else rawApp
             val goal = openAndGoal.groups["goal"]?.value?.trim().orEmpty()
             if (app.isNotEmpty() && goal.isNotEmpty() && uiGoalCueRegex.containsMatchIn(goal)) {
                 return LokaIntent.UiAutomate(app, goal)
@@ -331,12 +337,13 @@ class IntentParser(
             .replace(Regex("""(?i)\b(?:please|plz)\b"""), " ")
             .replace(
                 Regex(
-                    """(?i)\b(?:set\s+a\s+reminder\s+(?:for|to)|set\s+reminder\s+(?:for|to)|set\s+a\s+reminder|set\s+reminder|remind\s+me\s+to|remind\s+me|remember\s+to|remind\s+kar\s+do|remind\s+karna|remind\s+karo|yaad\s+dila\s+dena|yaad\s+dila\s+do|yaad\s+dilana|yaad\s+dila|reminder\s+set\s+kar\s+do|reminder\s+set\s+karo|reminder\s+lagao|reminder\s+haaku|reminder\s+haku|reminder\s+haaki|reminder\s+maadu|reminder\s+madu|remind\s+maadu|remind\s+madu|nenapu\s+maadu|nenapu\s+madu|ka\s+reminder|ke\s+liye|reminder|remind)\b|(?<!\p{L})(?:याद\s+दिला\s+देना|याद\s+दिला\s+दो|याद\s+दिलाना|याद\s+दिला|के\s+लिए|रिमाइंडर|रिमाइंड|ನೆನಪು\s+ಮಾಡು|ನೆನಪು\s+ಮಾಡಿ|ರಿಮೈಂಡರ್|ಹಾಕು|ಹಾಕಿ)(?!\p{L})"""
+                    """(?i)\b(?:set\s+an?\s+alarm|set\s+a\s+reminder\s+(?:for|to)|set\s+reminder\s+(?:for|to)|set\s+a\s+reminder|set\s+reminder|remind\s+me\s+to|remind\s+me|remember\s+to|remind\s+kar\s+do|remind\s+karna|remind\s+karo|yaad\s+dila\s+dena|yaad\s+dila\s+do|yaad\s+dilana|yaad\s+dila|reminder\s+set\s+kar\s+do|reminder\s+set\s+karo|reminder\s+lagao|reminder\s+haaku|reminder\s+haku|reminder\s+haaki|reminder\s+maadu|reminder\s+madu|remind\s+maadu|remind\s+madu|nenapu\s+maadu|nenapu\s+madu|ka\s+reminder|ke\s+liye|alarm|reminder|remind)\b|(?<!\p{L})(?:याद\s+दिला\s+देना|याद\s+दिला\s+दो|याद\s+दिलाना|याद\s+दिला|के\s+लिए|रिमाइंडर|रिमाइंड|ನೆನಪು\s+ಮಾಡು|ನೆನಪು\s+ಮಾಡಿ|ರಿಮೈಂಡರ್|ಹಾಕು|ಹಾಕಿ)(?!\p{L})"""
                 ),
                 " "
             )
             .replace(Regex("""[,.:;!?]+"""), " ")
             .replace(Regex("""\s+"""), " ")
+            .replace(Regex("""(?i)^\s*(?:(?:at|for|to)\b\s*)+|\s+\b(?:at|for)\s*$"""), " ")
             .trim()
 
         // Strip trailing Hinglish / Kannada-English verbal glue (e.g., "karne", "maadbeku").
