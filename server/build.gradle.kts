@@ -16,6 +16,7 @@ val sharedAppSources = listOf(
     "org/loka/lite/nlu/UiPlannerClient.kt",
     "org/loka/lite/speech/AssistantLanguage.kt",
     "org/loka/lite/speech/AssistantReplyStrings.kt",
+    "org/loka/lite/speech/SarvamSpeechClient.kt",
     "org/loka/lite/speech/SnakeGameStrings.kt",
     "org/loka/lite/speech/UiStrings.kt",
 )

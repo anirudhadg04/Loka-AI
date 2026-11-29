@@ -13,6 +13,7 @@ import java.time.ZoneId
 import java.util.concurrent.Executors
 
 private const val MAX_BODY_BYTES = 64 * 1024
+private const val MAX_AUDIO_BYTES = 4 * 1024 * 1024 // ~2 minutes of 16 kHz mono PCM
 private const val VERSION = "1.0.0"
 
 private val CONTENT_TYPES = mapOf(
@@ -97,6 +98,14 @@ class LokaWebServer(private val config: ServerConfig, private val service: Assis
                     )
                 )
                 sendJson(exchange, if (response.has("error")) 400 else 200, response)
+            }
+            method == "POST" && path == "/api/transcribe" -> {
+                val audio = exchange.requestBody.use { it.readNBytes(MAX_AUDIO_BYTES + 1) }
+                if (audio.size > MAX_AUDIO_BYTES) throw BadRequest("Recording is too long")
+                if (audio.size < 44 || String(audio, 0, 4, Charsets.US_ASCII) != "RIFF") throw BadRequest("Expected a WAV recording")
+                val language = AssistantLanguage.fromPreference(query(exchange)["language"])
+                val response = service.transcribe(audio, language)
+                sendJson(exchange, if (response.has("error") && !response.has("apiKeyMissing")) 502 else 200, response)
             }
             method == "GET" && path == "/api/notes" ->
                 sendJson(exchange, 200, JSONObject().put("notes", JSONArray(store.notes().map { it.toJson() })))

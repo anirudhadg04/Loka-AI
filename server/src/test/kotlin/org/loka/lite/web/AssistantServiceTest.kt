@@ -159,6 +159,29 @@ class AssistantServiceTest {
     }
 
     @Test
+    fun voiceWithoutKeySaysTheKeyIsNotSet() {
+        val result = service.transcribe(ByteArray(64), AssistantLanguage.KANNADA)
+        assertTrue(result.getBoolean("apiKeyMissing"))
+        assertEquals(org.loka.lite.speech.AssistantReplyStrings.forLanguage(AssistantLanguage.KANNADA).apiKeyMissing, result.getString("error"))
+    }
+
+    @Test
+    fun voiceWithKeyUsesSarvamTranscriber() {
+        var sentLanguage: String? = null
+        val keyed = AssistantService(
+            ServerConfig.fromEnvironment(mapOf("DATA_DIR" to dataDir.path, "SARVAM_API_KEY" to "test-key-123")),
+            store,
+            speechTranscriber = { file, code ->
+                sentLanguage = code
+                assertTrue(file.exists())
+                org.loka.lite.speech.SarvamSttResult("remember buy milk", code)
+            }
+        )
+        assertEquals("remember buy milk", keyed.transcribe(ByteArray(64), AssistantLanguage.HINDI).getString("transcript"))
+        assertEquals("hi-IN", sentLanguage)
+    }
+
+    @Test
     fun uiCopyComesFromTheAppStrings() {
         val copy = service.uiCopy(AssistantLanguage.HINDI).getJSONObject("ui")
         assertEquals(org.loka.lite.speech.UiStrings.forLanguage(AssistantLanguage.HINDI).greeting, copy.getString("greeting"))

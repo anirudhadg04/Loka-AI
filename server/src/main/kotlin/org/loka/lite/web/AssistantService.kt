@@ -66,6 +66,9 @@ class AssistantService(
                 preferredLanguageCode = { language.code }
             )
         }
+    },
+    private val speechTranscriber: (java.io.File, String) -> org.loka.lite.speech.SarvamSttResult = { file, code ->
+        org.loka.lite.speech.SarvamSpeechClient(config.sarvamApiKey, config.sarvamBackupApiKey).transcribe(file, code)
     }
 ) {
     fun interface NewsSource {
@@ -133,6 +136,27 @@ class AssistantService(
             )
         }.getOrElse { replyCopy(request.language).chatUnavailable }
         return JSONObject().put("reply", reply).put("engine", "sarvam")
+    }
+
+    /**
+     * Voice input through Sarvam Saaras STT, as the phone does when online. The recording is written to a
+     * temp file that SarvamSpeechClient deletes after the request; without a key, nothing is sent anywhere.
+     */
+    fun transcribe(wav: ByteArray, language: AssistantLanguage): JSONObject {
+        if (!config.sarvamConfigured) {
+            return JSONObject().put("apiKeyMissing", true).put("error", replyCopy(language).apiKeyMissing)
+        }
+        val file = java.io.File.createTempFile("loka-voice-", ".wav")
+        return try {
+            file.writeBytes(wav)
+            val result = speechTranscriber(file, language.code)
+            JSONObject().put("transcript", result.transcript).putOpt("languageCode", result.languageCode)
+        } catch (e: Exception) {
+            System.err.println("Sarvam STT failed: ${e.javaClass.simpleName}")
+            JSONObject().put("error", "I couldn't transcribe that. Please try again or type your command.")
+        } finally {
+            file.delete()
+        }
     }
 
     /** Localized strings straight from the app's UiStrings, so the page shows the same copy as the phone. */
