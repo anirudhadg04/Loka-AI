@@ -449,7 +449,8 @@ def process_command(text: str, language: str = "en-IN", mode: str = "action") ->
                 res = _process_single_action(clause)
                 if res:
                     results.append(res)
-            if len(results) >= 2:
+            distinct_intents = {r["intent"] for r in results}
+            if len(results) >= 2 and distinct_intents != {"DateTimeQuery"}:
                 return {
                     "intent": "CompoundAction",
                     "source": "offline",
