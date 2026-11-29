@@ -117,3 +117,5 @@ sealed class LokaIntent {
 | **Auto-sending messages** | WhatsApp opens `wa.me` pre-fill only; user always reviews and taps Send. |
 | **API key exposure** | `SARVAM_API_KEY` is read from gitignored `.env` into `BuildConfig` at build time. |
 | **News request privacy / SSRF** | `RestrictedNewsGateway` takes only a sanitized query and builds a URL on one fixed HTTPS host/path. Redirects are disabled; no user-supplied URL or private local data can be sent. Gateway Log exposes the exact query and URL. |
+
+> **Development-key warning:** `BuildConfig` embeds `SARVAM_API_KEY` in the APK. Ignoring `.env` protects the repository, not a distributed APK. Use a restricted development key only; production builds need a server-side credential boundary.
