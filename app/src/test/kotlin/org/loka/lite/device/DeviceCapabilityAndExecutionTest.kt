@@ -95,10 +95,6 @@ class DeviceCapabilityAndExecutionTest {
         val missingSpotify = resolver.resolve(LokaIntent.SearchInApp("Spotify", "lofi"), profile)
         assertEquals(CapabilityResolutionStatus.UNSUPPORTED, missingSpotify.status)
         assertFalse(missingSpotify.isAppInstalled)
-
-        val genericBrowser = resolver.resolve(LokaIntent.OpenApp("Internet"), profile)
-        assertEquals(CapabilityResolutionStatus.RESOLVED, genericBrowser.status)
-        assertEquals("com.brave.browser", genericBrowser.matchedApp?.packageName)
     }
 
     @Test

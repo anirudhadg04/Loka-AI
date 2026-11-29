@@ -1,6 +1,6 @@
 package org.loka.lite.speech
 
-/** Languages supported end-to-end across Loka AI (Gemini) and Android speech/TTS fallback. */
+/** Languages available end-to-end through Saaras v4, Sarvam 105B Conversations, and Bulbul v3. */
 enum class AssistantLanguage(val displayName: String, val code: String) {
     ENGLISH("English", "en-IN"),
     HINDI("हिन्दी", "hi-IN"),

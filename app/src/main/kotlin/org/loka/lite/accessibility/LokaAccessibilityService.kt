@@ -199,17 +199,13 @@ class LokaAccessibilityService : AccessibilityService() {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, inputText)
                 }
                 val typed = finalTarget.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                if (!typed) return false
-                finalTarget.refresh()
-                val verifiedText = finalTarget.isFocused && finalTarget.text?.toString() == inputText
-                if (!verifiedText) return false
                 if (typed && submit && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                     Thread.sleep(300L)
                     finalTarget.refresh()
                     val entered = finalTarget.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                     android.util.Log.d("LokaAccessibility", "TYPE set='$inputText' imeEnter=$entered")
                 }
-                true
+                typed
             }
             UiActionType.SCROLL_DOWN -> performDynamicScroll(target, forward = true)
             UiActionType.SCROLL_UP -> performDynamicScroll(target, forward = false)
@@ -248,21 +244,17 @@ class LokaAccessibilityService : AccessibilityService() {
         queue.add(Triple(root, false, null))
         var visited = 0
         while (queue.isNotEmpty() && visited < MAX_TRAVERSED_NODES && (interactive.size + passive.size) < MAX_CANDIDATE_NODES) {
-            val (node, parentInWeb, ancestorPath) = queue.removeFirst()
+            val (node, parentInWeb, parentText) = queue.removeFirst()
             visited++
-            val contentDesc = node.contentDescription?.toString()?.trim().orEmpty()
+            val inWeb = parentInWeb || node.className?.toString()?.contains("WebView", ignoreCase = true) == true
+            val editable = node.isEditable
+            val rawLabel = nodeLabel(node)
+            val safeLabel = sanitizeVisibleLabel(rawLabel)
             val resourceId = node.viewIdResourceName
                 ?.substringAfterLast('/')
                 ?.substringAfterLast(':')
                 ?.takeIf(String::isNotBlank)
                 ?.take(100)
-            val inWeb = parentInWeb ||
-                node.className?.toString()?.contains("WebView", ignoreCase = true) == true ||
-                contentDesc.equals("Web View", ignoreCase = true) ||
-                resourceId.equals("compositor_view_holder", ignoreCase = true)
-            val editable = node.isEditable
-            val rawLabel = nodeLabel(node)
-            val safeLabel = sanitizeVisibleLabel(rawLabel)
             val hint = if (android.os.Build.VERSION.SDK_INT >= 26) node.hintText?.toString()?.trim() else null
             val safeHint = sanitizeVisibleLabel(hint.orEmpty()).takeIf(String::isNotEmpty)
             val isInteractive = node.isClickable || editable || node.isScrollable || node.isCheckable
@@ -272,7 +264,7 @@ class LokaAccessibilityService : AccessibilityService() {
                 node.getBoundsInScreen(bounds)
                 val key = listOf(
                     resourceId.orEmpty(), safeLabel, safeHint.orEmpty(), node.className?.toString().orEmpty(),
-                    ancestorPath.orEmpty(), bounds.left.toString(), bounds.top.toString(), bounds.right.toString(), bounds.bottom.toString()
+                    parentText.orEmpty(), bounds.left.toString(), bounds.top.toString(), bounds.right.toString(), bounds.bottom.toString()
                 ).joinToString("|")
                 if (seen.add(key)) {
                     val region = when {
@@ -299,8 +291,7 @@ class LokaAccessibilityService : AccessibilityService() {
                         bounds = ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
                         region = region,
                         inWebView = inWeb,
-                        parentText = ancestorPath?.substringAfterLast(" > ")?.take(100),
-                        hierarchyPath = ancestorPath?.take(300)
+                        parentText = parentText?.take(100)
                     )
                     if (isInteractive || summary.clickable) {
                         interactive += node to summary
@@ -311,21 +302,11 @@ class LokaAccessibilityService : AccessibilityService() {
             }
             for (index in 0 until node.childCount) {
                 node.getChild(index)?.let { child ->
-                    val ancestor = buildList {
-                        ancestorPath?.takeIf(String::isNotBlank)?.let(::add)
-                        val id = node.viewIdResourceName?.substringAfterLast('/')?.substringAfterLast(':')
-                        val role = node.className?.toString()?.substringAfterLast('.')
-                        val safeId = id?.takeIf(String::isNotBlank)?.take(80)
-                        val segment = listOfNotNull(safeLabel.takeIf(String::isNotBlank), safeId, role).joinToString(" ")
-                        segment.takeIf(String::isNotBlank)?.let(::add)
-                    }.joinToString(" > ").take(300).ifBlank { null }
-                    queue.addLast(Triple(child, inWeb, ancestor))
+                    queue.addLast(Triple(child, inWeb, safeLabel.takeIf(String::isNotBlank) ?: parentText))
                 }
             }
         }
-        val webInteractive = interactive.filter { it.second.inWebView }
-        val nativeInteractive = interactive.filterNot { it.second.inWebView }
-        return (webInteractive + nativeInteractive + passive)
+        return (interactive + passive)
             .take(MAX_RELEVANT_NODES)
             .mapIndexed { index, (node, summary) -> node to summary.copy(id = index) }
     }

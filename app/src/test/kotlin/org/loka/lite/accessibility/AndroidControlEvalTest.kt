@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.loka.lite.nlu.AndroidControlPlannerClient
-import org.loka.lite.nlu.GeminiNluClient
+import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.nlu.UiPlannerClient
 
 /**
@@ -17,7 +17,7 @@ import org.loka.lite.nlu.UiPlannerClient
  */
 class AndroidControlEvalTest {
 
-    private val client = GeminiNluClient(apiKey = "test-key")
+    private val client = SarvamNluClient(apiKey = "test-key")
 
     private fun node(
         id: Int,
@@ -46,8 +46,7 @@ class AndroidControlEvalTest {
     fun plannerPayloadIncludesAndroidControlFewShotsAndSanitizedContext() {
         val snapshot = ScreenSnapshot(
             packageName = "com.android.settings",
-            nodes = listOf(node(id = 5, text = "Dark theme", resourceId = "dark_mode_toggle", role = "Switch", checked = false)
-                .copy(hierarchyPath = "Display settings > Dark theme Switch"))
+            nodes = listOf(node(id = 5, text = "Dark theme", resourceId = "dark_mode_toggle", role = "Switch", checked = false))
         )
         val payload = client.buildUiPlannerPayload(
             goal = "Turn on dark mode and set password to secret123",
@@ -65,11 +64,6 @@ class AndroidControlEvalTest {
 
         assertTrue(systemContent.contains("AndroidControl-style multi-step grounding"))
         assertTrue(systemContent.contains("SCROLL_DOWN"))
-        assertTrue(systemContent.contains("hierarchy_path"))
-        assertEquals(
-            "Display settings > Dark theme Switch",
-            userJson.getJSONArray("visible_nodes").getJSONObject(0).getString("hierarchy_path")
-        )
         assertFalse(userJson.getString("goal").contains("secret123"))
         assertTrue(userJson.getString("goal").contains("password [redacted]"))
         assertEquals(listOf(2), listOf(userJson.getJSONArray("tried_nodes_on_current_screen").getInt(0)))
@@ -86,7 +80,7 @@ class AndroidControlEvalTest {
                 node(id = 2, text = "Display", resourceId = "display_row")
             )
         )
-        val step1Plan = GeminiNluClient.parseUiStepPlan(
+        val step1Plan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"CLICK","node_id":2,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Opening Display.","reason":"Display contains dark mode"}""",
             step1Screen
         )
@@ -99,7 +93,7 @@ class AndroidControlEvalTest {
                 node(id = 5, text = "Dark theme", resourceId = "dark_mode_toggle", role = "Switch", checked = false)
             )
         )
-        val step2Plan = GeminiNluClient.parseUiStepPlan(
+        val step2Plan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"CLICK","node_id":5,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Turning on dark mode.","reason":"Toggle is unchecked"}""",
             step2Screen
         )
@@ -112,7 +106,7 @@ class AndroidControlEvalTest {
                 node(id = 5, text = "Dark theme", resourceId = "dark_mode_toggle", role = "Switch", checked = true)
             )
         )
-        val step3Plan = GeminiNluClient.parseUiStepPlan(
+        val step3Plan = SarvamNluClient.parseUiStepPlan(
             """{"status":"DONE","action":"NONE","node_id":-1,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":5,"reply":"Dark mode is enabled.","reason":"Switch is checked"}""",
             step3Screen
         )
@@ -130,7 +124,7 @@ class AndroidControlEvalTest {
                 node(id = 9, text = "", resourceId = "product_list", role = "RecyclerView", clickable = false, scrollable = true)
             )
         )
-        val typePlan = GeminiNluClient.parseUiStepPlan(
+        val typePlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"TYPE","node_id":2,"input_text":"red jacket","submit":true,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Searching for red jacket.","reason":"Enter query in search box"}""",
             searchScreen
         )
@@ -138,7 +132,7 @@ class AndroidControlEvalTest {
         assertEquals(UiActionType.TYPE, typePlan.actionType)
         assertTrue(typePlan.submit)
 
-        val scrollPlan = GeminiNluClient.parseUiStepPlan(
+        val scrollPlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"SCROLL_DOWN","node_id":9,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Scrolling results.","reason":"Find red jacket"}""",
             searchScreen
         )
@@ -151,7 +145,7 @@ class AndroidControlEvalTest {
                 node(id = 12, text = "Classic Red Jacket - Rs 1499", resourceId = "item_title", clickable = true)
             )
         )
-        val donePlan = GeminiNluClient.parseUiStepPlan(
+        val donePlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"DONE","action":"NONE","node_id":-1,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":12,"reply":"Found red jacket results.","reason":"Matching item is visible"}""",
             resultsScreen
         )
@@ -163,7 +157,7 @@ class AndroidControlEvalTest {
             packageName = "com.example.files",
             nodes = listOf(node(id = 20, text = "Delete item", resourceId = "delete_btn"))
         )
-        val deletePlan = GeminiNluClient.parseUiStepPlan(
+        val deletePlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"CLICK","node_id":20,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Deleting item.","reason":"Click delete"}""",
             deleteScreen
         )
@@ -179,7 +173,7 @@ class AndroidControlEvalTest {
                 node(id = 4, text = "Send", resourceId = "send_btn")
             )
         )
-        val longPress = GeminiNluClient.parseUiStepPlan(
+        val longPress = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"LONG_PRESS","node_id":3,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Selecting file.","reason":"Long press row"}""",
             screen
         )
@@ -192,14 +186,14 @@ class AndroidControlEvalTest {
             UiAutomationPolicy.validateAction(sendLongPress, screen, "send file")
         )
 
-        val homePlan = GeminiNluClient.parseUiStepPlan(
+        val homePlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"HOME","node_id":-1,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Going home.","reason":"Return to launcher"}""",
             screen
         )
         assertEquals(UiActionType.HOME, homePlan.actionType)
         assertNull(UiAutomationPolicy.validateAction(homePlan, screen, "go home"))
 
-        val waitPlan = GeminiNluClient.parseUiStepPlan(
+        val waitPlan = SarvamNluClient.parseUiStepPlan(
             """{"status":"CONTINUE","action":"WAIT","node_id":-1,"input_text":"","submit":false,"requires_confirmation":false,"evidence_node_id":-1,"reply":"Waiting for page.","reason":"Wait for load"}""",
             screen
         )

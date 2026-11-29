@@ -45,7 +45,6 @@ import org.loka.lite.accessibility.UiActionRecord
 import org.loka.lite.accessibility.UiActionType
 import org.loka.lite.accessibility.UiAutomationPolicy
 import org.loka.lite.accessibility.UiAutomationRunState
-import org.loka.lite.accessibility.UiTargetGrounding
 import org.loka.lite.accessibility.UiPlanStatus
 import org.loka.lite.accessibility.UiStepPlan
 import org.loka.lite.actions.LocalActionExecutor
@@ -63,7 +62,7 @@ import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.execution.ExecutionCoordinator
 import org.loka.lite.execution.ExecutionOutcomeStatus
 import org.loka.lite.execution.ExecutionVerifier
-import org.loka.lite.nlu.GeminiNluClient
+import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.news.NewsFetchResult
 import org.loka.lite.news.NewsImageLoader
 import org.loka.lite.news.NewsItem
@@ -135,12 +134,16 @@ class MainActivity : Activity() {
     private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
-    private val geminiClient: GeminiNluClient? = BuildConfig.GEMINI_API_KEY.takeIf(String::isNotBlank)?.let { key ->
-        GeminiNluClient(key, preferredLanguageCode = { selectedAssistantLanguage.code })
+    private val sarvamClient: SarvamNluClient? = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let { key ->
+        SarvamNluClient(
+            apiKey = key,
+            backupApiKey = BuildConfig.SARVAM_BACKUP_API_KEY,
+            preferredLanguageCode = { selectedAssistantLanguage.code }
+        )
     }
     private val nluRouter = DynamicNluRouter(
         localPipeline = pipeline,
-        remoteClient = geminiClient,
+        remoteClient = sarvamClient,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI }
     )
     private val nluExecutor = Executors.newSingleThreadExecutor()
@@ -868,7 +871,7 @@ class MainActivity : Activity() {
             preferredLanguageCode = selectedAssistantLanguage.code
         )
         if (recordingState == RecordingState.LISTENING) {
-            // Keep push-to-talk audio clips bounded to 30 seconds.
+            // Sarvam's synchronous speech-to-text endpoint accepts clips up to 30 seconds.
             recordingTimeoutHandler.postDelayed(recordingLimitRunnable, 28_000L)
         }
     }
@@ -1200,16 +1203,16 @@ class MainActivity : Activity() {
             val triedOnScreen = run.triedNodesFor(activeSnapshot.fingerprint)
             val rawPlan = if (approvedStep != null && run.steps == 0 && approvedStep.snapshot.fingerprint == activeSnapshot.fingerprint) {
                 approvedStep.plan
-            } else if (isOnline && geminiClient != null) {
+            } else if (isOnline && sarvamClient != null) {
                 try {
-                    geminiClient!!.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
+                    sarvamClient!!.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
                 } catch (err: Exception) {
                     android.util.Log.w("LokaAccessibility", "Planner step failed (${err.message}); retrying once on fresh snapshot")
                     val fresh = service.captureScreenNodes()
                     if (fresh != null) {
                         activeSnapshot = fresh
                         try {
-                            geminiClient!!.chooseNextUiStep(action.instruction, fresh, history, run.triedNodesFor(fresh.fingerprint))
+                            sarvamClient!!.chooseNextUiStep(action.instruction, fresh, history, run.triedNodesFor(fresh.fingerprint))
                         } catch (_: Exception) {
                             chooseLocalUiStep(action.instruction, fresh, run.triedNodesFor(fresh.fingerprint), run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
                         }
@@ -1234,7 +1237,6 @@ class MainActivity : Activity() {
                     localPlan
                 } else rawPlan
             } else rawPlan
-            plan = UiTargetGrounding.ground(plan, action.instruction, activeSnapshot)
             android.util.Log.d(
                 "LokaAccessibility",
                 "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} inputPresent=${plan.inputText != null} reason=${plan.reason}"
@@ -2262,8 +2264,8 @@ class MainActivity : Activity() {
         if (isChatSending) return
         val message = (overrideMessage ?: chatInputEdit.text.toString()).trim()
         if (message.isEmpty()) return
-        if (!isOnline || geminiClient == null) {
-            val offlineMsg = "Chat memory requires an internet connection and Gemini API key."
+        if (!isOnline || sarvamClient == null) {
+            val offlineMsg = "Chat memory requires an internet connection and Sarvam API key."
             Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
             if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
             return
@@ -2281,14 +2283,14 @@ class MainActivity : Activity() {
 
         nluExecutor.execute {
             val reply = try {
-                val rawReply = geminiClient.chat(priorHistory, message, OffsetDateTime.now().toString())
+                val rawReply = sarvamClient.chat(priorHistory, message, OffsetDateTime.now().toString())
                 val userAskedHindi = LanguageMixDetector.detect(message) == LanguageMix.HINGLISH ||
                     Regex("[\u0900-\u097F]").containsMatchIn(message)
                 val unexpectedDevanagari = !userAskedHindi &&
                     selectedAssistantLanguage != AssistantLanguage.HINDI &&
                     Regex("[\u0900-\u097F]").containsMatchIn(rawReply)
                 if (unexpectedDevanagari) {
-                    geminiClient.chat(
+                    sarvamClient.chat(
                         priorHistory,
                         "$message (Reply strictly in ${selectedAssistantLanguage.displayName}; do not use Hindi.)",
                         OffsetDateTime.now().toString()
