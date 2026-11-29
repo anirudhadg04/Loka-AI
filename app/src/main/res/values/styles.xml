@@ -1,0 +1,9 @@
+<resources>
+    <style name="LokaTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/loka_background</item>
+        <item name="android:colorAccent">@color/loka_teal</item>
+        <item name="android:statusBarColor">@color/loka_background</item>
+        <item name="android:navigationBarColor">@color/loka_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
