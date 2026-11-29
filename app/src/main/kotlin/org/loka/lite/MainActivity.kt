@@ -66,6 +66,7 @@ import org.loka.lite.engine.LokaIntent
 import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.MedicalSafetyAnalyzer
 import org.loka.lite.engine.MedicalSafetyLevel
+import org.loka.lite.engine.OfflineLanguageNormalizer
 import org.loka.lite.engine.ParsedUtterance
 import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.execution.ExecutionCoordinator
@@ -166,7 +167,8 @@ class MainActivity : Activity() {
     private val nluRouter = DynamicNluRouter(
         localPipeline = pipeline,
         remoteClient = sarvamClient,
-        allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI }
+        allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
+        assistantLanguageProvider = { selectedAssistantLanguage }
     )
     private val nluExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
@@ -1181,7 +1183,11 @@ class MainActivity : Activity() {
         sttLanguageCode: String?,
         displayTranscript: String = result.originalText
     ) {
-        MedicalSafetyAnalyzer.classify(result.originalText)?.let { level ->
+        MedicalSafetyAnalyzer.classify(
+            result.originalText,
+            sttLanguageCode,
+            selectedAssistantLanguage
+        )?.let { level ->
             showMedicalSafetyResponse(result, level, displayTranscript)
             return
         }
@@ -3037,7 +3043,10 @@ class MainActivity : Activity() {
             startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
             return
         }
-        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(message)
+        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(
+            message,
+            selectedLanguage = selectedAssistantLanguage
+        )
         if (medicalSafetyLevel != null) {
             chatInputEdit.setText("")
             thread.messages += ChatEntry("user", message)
@@ -3098,13 +3107,12 @@ class MainActivity : Activity() {
             val reply = try {
                 val rawReply = sarvamClient.chat(priorHistory, message, OffsetDateTime.now().toString())
                 val userDeliberatelyMixed = LanguageMixDetector.isDeliberatelyMixed(message)
-                val unexpectedDevanagari = !userDeliberatelyMixed &&
-                    selectedAssistantLanguage != AssistantLanguage.HINDI &&
-                    Regex("[\u0900-\u097F]").containsMatchIn(rawReply)
-                if (unexpectedDevanagari) {
+                val unexpectedNativeScript = !userDeliberatelyMixed &&
+                    OfflineLanguageNormalizer.containsForeignNativeScript(rawReply, selectedAssistantLanguage)
+                if (unexpectedNativeScript) {
                     sarvamClient.chat(
                         priorHistory,
-                        "$message (Reply strictly in ${selectedAssistantLanguage.displayName}; do not use Hindi.)",
+                        "$message (Reply strictly in ${selectedAssistantLanguage.displayName} using its native script.)",
                         OffsetDateTime.now().toString()
                     )
                 } else {

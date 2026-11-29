@@ -10,7 +10,8 @@ class DynamicNluRouter(
     private val localPipeline: LokaPipeline,
     private val remoteClient: NluUnderstandingClient?,
     private val allowHindiRepliesProvider: () -> Boolean = { true },
-    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() }
+    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
+    private val assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null }
 ) {
     private val devanagariRegex = Regex("[\u0900-\u097F]")
     private val formatter = ResponseFormatter(
@@ -25,7 +26,11 @@ class DynamicNluRouter(
     ): ParsedUtterance {
         val localResult = localPipeline.process(transcript, sttLanguageCode)
         if (SnakeGameCommand.matches(transcript)) return localResult
-        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(transcript)
+        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(
+            transcript,
+            sttLanguageCode,
+            assistantLanguageProvider()
+        )
         if (medicalSafetyLevel != null) {
             val reply = when (medicalSafetyLevel) {
                 MedicalSafetyLevel.EMERGENCY ->
@@ -94,6 +99,32 @@ class DynamicNluRouter(
         remote: ParsedUtterance,
         local: ParsedUtterance
     ): ParsedUtterance {
+        val preferredLanguage = assistantLanguageProvider()
+        if (preferredLanguage != null) {
+            val remoteReply = listOfNotNull(remote.formattedResponse, remote.assistantReply).joinToString(" ")
+            val hasForeignScript = OfflineLanguageNormalizer.containsForeignNativeScript(
+                remoteReply,
+                preferredLanguage
+            )
+            if (hasForeignScript && !LanguageMixDetector.isDeliberatelyMixed(local.originalText)) {
+                val fallback = formatter.format(
+                    LokaIntent.Unknown(""),
+                    local.languageMix,
+                    preferredLanguage,
+                    mirrorMixedLanguage = false
+                )
+                val fallbackIntent = LokaIntent.Unknown(fallback)
+                return remote.copy(
+                    languageMix = local.languageMix,
+                    intent = fallbackIntent,
+                    intents = listOf(fallbackIntent),
+                    formattedResponse = fallback,
+                    assistantReply = null
+                )
+            }
+            return remote
+        }
+
         val inputIsHindi = local.languageMix == LanguageMix.HINGLISH ||
             devanagariRegex.containsMatchIn(local.originalText)
         if (inputIsHindi || allowHindiRepliesProvider()) return remote

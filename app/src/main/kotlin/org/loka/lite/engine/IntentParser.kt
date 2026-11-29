@@ -1,6 +1,7 @@
 package org.loka.lite.engine
 
 import java.time.ZoneId
+import org.loka.lite.speech.AssistantLanguage
 
 /**
  * Tightly constrained intent parser supporting only reminders, notes, app launch,
@@ -9,7 +10,8 @@ import java.time.ZoneId
 class IntentParser(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneId: ZoneId = ZoneId.systemDefault(),
-    private val installedAppNamesProvider: () -> List<String> = { emptyList() }
+    private val installedAppNamesProvider: () -> List<String> = { emptyList() },
+    private val assistantLanguageProvider: () -> AssistantLanguage? = { null }
 ) {
     private val reminderCueRegex = Regex(
         """(?i)\b(remind|reminder|reminders|yaad\s+dila(?:na|\s+do|\s+dena)?|nenapu\s+maad(?:u|i)|nenapu\s+mad(?:u|i)|alarm)\b|(?<!\p{L})(?:याद\s+दिला(?:ना|\s+दो|\s+देना)?|रिमाइंडर|रिमाइंड|ನೆನಪು\s+ಮಾಡ(?:ು|ಿ)|ರಿಮೈಂಡರ್)(?!\p{L})"""
@@ -34,10 +36,10 @@ class IntentParser(
         """(?i)\b(note|notes|write\s+down|jot\s+down|remember|likho|likh\s+lo|likhna|yaad\s+rakh(?:na)?|baredko|bardko|nenapittuko)\b|(?<!\p{L})(?:लिखो|लिख\s+लो|याद\s+रखना|नोट|ಬರೆದುಕೊ|ನೆನಪಿಟ್ಟುಕೊ|ನೋಟ್)(?!\p{L})"""
     )
     private val mapSearchCueRegex = Regex(
-        """(?i)\b(?:near me|nearby|nearest|closest|fun places?|places to go|places to visit|places? (?:for|to|near|in|around)|activities? (?:for|to|near|in|around)|things to do|family[- ]friendly|kid[- ]friendly|attractions? (?:for|to|near|in|around)|hospitals?|clinics?|doctors?|pediatricians?|paediatricians?|pharmacies?|parks?|playgrounds?|restaurants?|cafes?|museums?|zoos?|around me)\b"""
+        """(?i)\b(?:near me|nearby|nearest|closest|fun places?|places to go|places to visit|places? (?:for|to|near|in|around)|activities? (?:for|to|near|in|around)|things to do|family[- ]friendly|kid[- ]friendly|attractions? (?:for|to|near|in|around)|hospitals?|clinics?|doctors?|physicians?|specialists?|consultants?|pediatricians?|paediatricians?|pharmacies?|dentists?|parks?|playgrounds?|restaurants?|cafes?|museums?|zoos?|[\p{L}-]*(?:ologist|iatrist|therapist|surgeon)|around me)\b"""
     )
     private val mapSearchLeadRegex = Regex(
-        """(?is)^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:(?:i\s+want\s+to\s+)?(?:find|show|locate|search for|recommend|suggest|visit|go to)|(?:i\s+)?need|looking for|where\s+(?:is|are|can i find)|what(?:'s|\s+are)\s+|(?:the\s+)?(?:nearest|closest|nearby)|fun\s+places?|places\s+to\s+(?:go|visit)|things\s+to\s+do)\b"""
+        """(?is)\b(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:(?:i\s+want\s+to\s+)?(?:find|show|locate|search for|recommend|suggest|visit|go to|call)|(?:i\s+)?need|looking for|(?:phone number|contact details|contact number)\s+(?:for|of)|where\s+(?:is|are|can i find)|what(?:'s|\s+are)\s+|(?:the\s+)?(?:nearest|closest|nearby)|fun\s+places?|places\s+to\s+(?:go|visit)|things\s+to\s+do)\b"""
     )
     private val deleteCueRegex = Regex(
         """(?i)\b(delete|remove|erase|clear|hatao|hata\s+do|mita\s+do|tegedu\s+haaku|delete\s+maadu)\b"""
@@ -172,7 +174,13 @@ class IntentParser(
             return parseNote(trimmed, languageMix)
         }
 
-        DateTimeQuestionParser.parse(trimmed, now, zoneId, languageMix)?.let { return it }
+        DateTimeQuestionParser.parse(
+            trimmed,
+            now,
+            zoneId,
+            languageMix,
+            assistantLanguageProvider()
+        )?.let { return it }
 
         return LokaIntent.Unknown(ResponseFormatter.unknownFallback(languageMix))
     }

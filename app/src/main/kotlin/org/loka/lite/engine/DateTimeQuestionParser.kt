@@ -6,6 +6,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import org.loka.lite.speech.AssistantLanguage
 
 /**
  * Deterministic parser for date, time, day-of-week, and relative date/time offset questions
@@ -38,23 +39,30 @@ object DateTimeQuestionParser {
         """(?i)\b(date|day|time|baje|tarikh|tareekh|dina|calendar|week|month|year|from\s+now|from\s+today|ago)\b"""
     )
 
-    fun parse(text: String, nowMillis: Long, zoneId: ZoneId, mix: LanguageMix): LokaIntent.DirectAnswer? {
+    fun parse(
+        text: String,
+        nowMillis: Long,
+        zoneId: ZoneId,
+        mix: LanguageMix,
+        assistantLanguage: AssistantLanguage? = null
+    ): LokaIntent.DirectAnswer? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
         val now = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
 
         if (simpleTimeQueryRegex.matches(trimmed)) {
-            val formatted = now.format(timeFormat)
-            return LokaIntent.DirectAnswer(formatCurrentTime(formatted, mix))
+            val formatted = now.format(timeFormatter(assistantLanguage))
+            return LokaIntent.DirectAnswer(formatCurrentTime(formatted, mix, assistantLanguage))
         }
         if (simpleDateQueryRegex.matches(trimmed)) {
-            val formatted = now.format(dateFormat)
-            return LokaIntent.DirectAnswer(formatDateReply("Today is $formatted.", formatted, mix))
+            val formatted = now.format(dateFormatter(assistantLanguage))
+            return LokaIntent.DirectAnswer(formatDateReply("Today is $formatted.", formatted, mix, assistantLanguage))
         }
         if (simpleDayQueryRegex.matches(trimmed)) {
-            val dayName = now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-            val formatted = now.format(dateFormat)
-            return LokaIntent.DirectAnswer(formatDateReply("Today is $dayName ($formatted).", formatted, mix))
+            val locale = assistantLanguage?.let { Locale.forLanguageTag(it.code) } ?: Locale.ENGLISH
+            val dayName = now.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
+            val formatted = now.format(dateFormatter(assistantLanguage))
+            return LokaIntent.DirectAnswer(formatDateReply("Today is $dayName ($formatted).", formatted, mix, assistantLanguage))
         }
 
         val offsetMatch = if (offsetQuestionRegex.matches(trimmed)) offsetRegex.find(trimmed) else null
@@ -78,10 +86,12 @@ object DateTimeQuestionParser {
                 else -> return null
             }
             val isTimeUnit = unit.startsWith("min") || unit.startsWith("h")
+            val targetTime = target.format(timeFormatter(assistantLanguage))
+            val targetDate = target.format(dateFormatter(assistantLanguage))
             val reply = if (isTimeUnit) {
-                "${target.format(timeFormat)} on ${target.format(dateFormat)}."
+                formatDateTimeOffset(targetTime, targetDate, mix, assistantLanguage)
             } else {
-                "${target.format(dateFormat)}."
+                formatRelativeDate(targetDate, mix, assistantLanguage)
             }
             return LokaIntent.DirectAnswer(reply)
         }
@@ -98,27 +108,121 @@ object DateTimeQuestionParser {
                 else -> 0L
             }
             val target = now.plusDays(deltaDays)
-            val formatted = target.format(dateFormat)
-            return LokaIntent.DirectAnswer(formatRelativeDate(formatted, mix))
+            val formatted = target.format(dateFormatter(assistantLanguage))
+            return LokaIntent.DirectAnswer(formatRelativeDate(formatted, mix, assistantLanguage))
         }
         return null
     }
 
-    private fun formatCurrentTime(timeStr: String, mix: LanguageMix): String = when (mix) {
+    private fun formatCurrentTime(
+        timeStr: String,
+        mix: LanguageMix,
+        language: AssistantLanguage?
+    ): String = language?.let {
+        when (it) {
+            AssistantLanguage.ENGLISH -> "It is $timeStr."
+            AssistantLanguage.HINDI -> "अभी $timeStr हो रहे हैं।"
+            AssistantLanguage.BENGALI -> "এখন সময় $timeStr।"
+            AssistantLanguage.GUJARATI -> "હમણાં સમય $timeStr છે."
+            AssistantLanguage.KANNADA -> "ಈಗ ಸಮಯ $timeStr."
+            AssistantLanguage.MALAYALAM -> "ഇപ്പോൾ സമയം $timeStr ആണ്."
+            AssistantLanguage.MARATHI -> "आत्ता $timeStr वाजले आहेत."
+            AssistantLanguage.ODIA -> "ଏବେ ସମୟ $timeStr।"
+            AssistantLanguage.PUNJABI -> "ਹੁਣ ਸਮਾਂ $timeStr ਹੈ।"
+            AssistantLanguage.TAMIL -> "இப்போது நேரம் $timeStr."
+            AssistantLanguage.TELUGU -> "ఇప్పుడు సమయం $timeStr."
+        }
+    } ?: when (mix) {
         LanguageMix.ENGLISH -> "It is $timeStr."
         LanguageMix.HINGLISH -> "अभी $timeStr हो रहे हैं।"
         LanguageMix.KANNADA_ENGLISH -> "ಈಗ ಸಮಯ $timeStr."
     }
 
-    private fun formatDateReply(englishReply: String, dateStr: String, mix: LanguageMix): String = when (mix) {
+    private fun formatDateReply(
+        englishReply: String,
+        dateStr: String,
+        mix: LanguageMix,
+        language: AssistantLanguage?
+    ): String = language?.let {
+        when (it) {
+            AssistantLanguage.ENGLISH -> englishReply
+            AssistantLanguage.HINDI -> "आज $dateStr है।"
+            AssistantLanguage.BENGALI -> "আজ $dateStr।"
+            AssistantLanguage.GUJARATI -> "આજે $dateStr છે."
+            AssistantLanguage.KANNADA -> "ಇಂದು $dateStr."
+            AssistantLanguage.MALAYALAM -> "ഇന്ന് $dateStr ആണ്."
+            AssistantLanguage.MARATHI -> "आज $dateStr आहे."
+            AssistantLanguage.ODIA -> "ଆଜି $dateStr।"
+            AssistantLanguage.PUNJABI -> "ਅੱਜ $dateStr ਹੈ।"
+            AssistantLanguage.TAMIL -> "இன்று $dateStr."
+            AssistantLanguage.TELUGU -> "ఈరోజు $dateStr."
+        }
+    } ?: when (mix) {
         LanguageMix.ENGLISH -> englishReply
         LanguageMix.HINGLISH -> "आज $dateStr है।"
         LanguageMix.KANNADA_ENGLISH -> "ಇವತ್ತು $dateStr."
     }
 
-    private fun formatRelativeDate(dateStr: String, mix: LanguageMix): String = when (mix) {
+    private fun formatRelativeDate(
+        dateStr: String,
+        mix: LanguageMix,
+        language: AssistantLanguage?
+    ): String = language?.let {
+        when (it) {
+            AssistantLanguage.ENGLISH -> "$dateStr."
+            AssistantLanguage.HINDI -> "तारीख $dateStr है।"
+            AssistantLanguage.BENGALI -> "তারিখ $dateStr।"
+            AssistantLanguage.GUJARATI -> "તારીખ $dateStr છે."
+            AssistantLanguage.KANNADA -> "ದಿನಾಂಕ $dateStr."
+            AssistantLanguage.MALAYALAM -> "തീയതി $dateStr ആണ്."
+            AssistantLanguage.MARATHI -> "तारीख $dateStr आहे."
+            AssistantLanguage.ODIA -> "ତାରିଖ $dateStr।"
+            AssistantLanguage.PUNJABI -> "ਤਾਰੀਖ $dateStr ਹੈ।"
+            AssistantLanguage.TAMIL -> "தேதி $dateStr."
+            AssistantLanguage.TELUGU -> "తేదీ $dateStr."
+        }
+    } ?: when (mix) {
         LanguageMix.ENGLISH -> "$dateStr."
         LanguageMix.HINGLISH -> "तारीख $dateStr है।"
         LanguageMix.KANNADA_ENGLISH -> "ದಿನಾಂಕ $dateStr."
     }
+
+    private fun formatDateTimeOffset(
+        time: String,
+        date: String,
+        mix: LanguageMix,
+        language: AssistantLanguage?
+    ): String = language?.let {
+        when (it) {
+            AssistantLanguage.ENGLISH -> "$time on $date."
+            AssistantLanguage.HINDI -> "$date को $time बजेगा।"
+            AssistantLanguage.BENGALI -> "$date-এ সময় $time।"
+            AssistantLanguage.GUJARATI -> "$date ના રોજ સમય $time હશે."
+            AssistantLanguage.KANNADA -> "$date ರಂದು ಸಮಯ $time."
+            AssistantLanguage.MALAYALAM -> "$date-ന് സമയം $time ആയിരിക്കും."
+            AssistantLanguage.MARATHI -> "$date रोजी $time वाजतील."
+            AssistantLanguage.ODIA -> "$date ରେ ସମୟ $time ହେବ।"
+            AssistantLanguage.PUNJABI -> "$date ਨੂੰ ਸਮਾਂ $time ਹੋਵੇਗਾ।"
+            AssistantLanguage.TAMIL -> "$date அன்று நேரம் $time."
+            AssistantLanguage.TELUGU -> "$date సమయానికి $time."
+        }
+    } ?: when (mix) {
+        LanguageMix.ENGLISH -> "$time on $date."
+        LanguageMix.HINGLISH -> "$date को $time बजेगा।"
+        LanguageMix.KANNADA_ENGLISH -> "$date ರಂದು ಸಮಯ $time."
+    }
+
+    private fun timeFormatter(language: AssistantLanguage?): DateTimeFormatter =
+        if (language == null || language == AssistantLanguage.ENGLISH) {
+            timeFormat
+        } else {
+            DateTimeFormatter.ofPattern("h:mm a", Locale.forLanguageTag(language.code))
+        }
+
+    private fun dateFormatter(language: AssistantLanguage?): DateTimeFormatter =
+        if (language == null || language == AssistantLanguage.ENGLISH) dateFormat
+        else DateTimeFormatter.ofPattern(
+            "EEEE, d MMMM yyyy",
+            Locale.forLanguageTag(language.code)
+        )
 }

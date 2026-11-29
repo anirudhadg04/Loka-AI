@@ -16,12 +16,19 @@ class LokaPipeline(
     private val intentParser = IntentParser(
         clock = clock,
         zoneId = zoneId,
-        installedAppNamesProvider = installedAppNamesProvider
+        installedAppNamesProvider = installedAppNamesProvider,
+        assistantLanguageProvider = assistantLanguageProvider
     )
     private val responseFormatter = ResponseFormatter(clock = clock, zoneId = zoneId)
 
     fun process(transcript: String, sttLanguageCode: String? = null): ParsedUtterance {
         val cleaned = transcript.trim()
+        val assistantLanguage = OfflineLanguageNormalizer.resolveLanguage(
+            cleaned,
+            sttLanguageCode,
+            assistantLanguageProvider()
+        )
+        val parserInput = OfflineLanguageNormalizer.normalize(cleaned, assistantLanguage)
         val detectedByText = LanguageMixDetector.detect(cleaned)
         val mix = when {
             detectedByText != LanguageMix.ENGLISH -> detectedByText
@@ -29,13 +36,13 @@ class LokaPipeline(
             sttLanguageCode?.startsWith("hi", ignoreCase = true) == true -> LanguageMix.HINGLISH
             else -> LanguageMix.ENGLISH
         }
-        val intents = intentParser.parseAll(cleaned, mix)
+        val intents = intentParser.parseAll(parserInput, mix)
         val intent = intents.first()
         val response = intents.joinToString(" ") {
             responseFormatter.format(
                 it,
                 mix,
-                assistantLanguageProvider(),
+                assistantLanguage,
                 LanguageMixDetector.isDeliberatelyMixed(cleaned)
             )
         }
@@ -68,9 +75,8 @@ class ClarificationSession {
         pending = null
     }
 
-    fun isCancellation(reply: String): Boolean = Regex(
-        """(?i)\b(cancel|never\s+mind|nevermind|stop|forget\s+it|leave\s+it|beda|rehne\s+do|mat\s+karo|chhodo|chodo)\b|(?<!\p{L})(?:नहीं|नही|मत\s+करो|रहने\s+दो|छोड़ो|ಬೇಡ|ಇಲ್ಲ|வேண்டாம்|వద్దు|വേണ്ട)(?!\p{L})"""
-    ).containsMatchIn(reply.trim())
+    fun isCancellation(reply: String): Boolean =
+        ConfirmationReplyParser.parse(reply) == ConfirmationReply.CANCEL
 
     fun mergeFollowUp(followUp: String): String {
         val base = pending?.originalUtterance.orEmpty()

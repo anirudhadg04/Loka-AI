@@ -26,7 +26,8 @@ object ConfirmationReplyParser {
     )
 
     private val negativeReplies = setOf(
-        "no", "nope", "nah", "cancel", "stop", "not now", "no thanks", "no thank you", "no cancel",
+        "no", "nope", "nah", "cancel", "stop", "never mind", "nevermind", "forget it", "leave it",
+        "not now", "no thanks", "no thank you", "no cancel",
         "dont", "dont delete", "nahi", "mat karo", "rehne do", "chhodo", "chodo", "beda", "illa",
         "नहीं", "नही", "मत करो", "रहने दो", "छोड़ो",
         "না", "বাতিল",
