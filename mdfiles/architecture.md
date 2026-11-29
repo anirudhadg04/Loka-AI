@@ -49,7 +49,8 @@ flowchart TD
 
 ## 2. Module Map (`app/src/main/kotlin/org/loka/lite/`)
 
-- **`MainActivity.kt`**: Voice-first Push-to-Talk UI, runtime permission flows (`RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CONTACTS`), connectivity tracking, sequential action execution, user confirmation, and orchestration of bounded UI automation.
+- **`MainActivity.kt`**: Voice-first Push-to-Talk UI, runtime permission flows (`RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CONTACTS`), connectivity tracking, sequential action execution, user confirmation, local game-command routing, and orchestration of bounded UI automation.
+- **`SnakeGameActivity.kt`**: Internal Canvas-based Snake game with swipe/directional controls, live score, and a personal-best value persisted in local preferences.
 - **`speech/`**:
   - `WavAudioRecorder.kt` — Captures 16 kHz mono 16-bit PCM WAV audio.
   - `AssistantLanguage.kt` — Shared supported language-code list for Sarvam speech, chat, and voice models; English is the default.
@@ -59,6 +60,7 @@ flowchart TD
   - `VoiceResponder.kt` — Plays ephemeral Sarvam WAV responses via `MediaPlayer` with Android `TextToSpeech` fallback.
 - **`nlu/` & `engine/`**:
   - `NluUnderstandingClient.kt` & `SarvamNluClient.kt` — Stateless `POST https://api.sarvam.ai/v1/chat/completions` (`sarvam-105b-conversations`) returning strictly validated JSON intents and replies in the saved assistant language preference.
+  - `MedicalSafetyAnalyzer.kt` — Deterministic local phrase screening before remote NLU; recognized health and emergency messages are converted to fixed safe replies without sending their transcripts to chat/NLU.
   - `LokaModels.kt` — `LanguageMix` and `LokaIntent` sealed hierarchy.
   - `LanguageMixDetector.kt`, `RelativeTimeParser.kt`, `IntentParser.kt`, `ResponseFormatter.kt`, `LokaPipeline.kt` — 100% on-device deterministic NLU fallback and compound-command splitter.
 - **`device/`**:
@@ -71,14 +73,16 @@ flowchart TD
   - `CapabilityResolver.kt` — Distinguishes installed, known, available, authorized, and executable capabilities and detects missing prerequisite integrations.
   - `ExecutionCoordinator.kt`, `ExecutionStrategySelector.kt`, `ExecutionVerifier.kt`, `ExecutionEvidence.kt`, and execution adapters (`IntegrationExecutionAdapter.kt`, `IntentExecutionAdapter.kt`, `DeepLinkExecutionAdapter.kt`, `AccessibilityExecutionAdapter.kt`) — Select `INTEGRATION_API > ANDROID_INTENT > DEEP_LINK > BOUNDED_ACCESSIBILITY` and verify postconditions before reporting success.
   - `LocalActionExecutor.kt` — Executes reminders, notes, dynamic `PackageManager` app launch, `READ_CONTACTS` + `wa.me` WhatsApp pre-fill, and `geo:0,0?q=` Maps search.
+- **Dynamic Maps routing:** Local nearby-place requests preserve the user's category and qualifiers; online NLU is also instructed not to invent location details. Maps performs the search and provides listing details/photos.
 - `LokaAccessibilityService.kt` + `UiAutomationModels.kt` — Optional user-enabled, bounded UI observation/action layer. It rescans the active app after each step, exposes sanitized node context/regions/bounds, and performs dynamic per-control gestures (with `ACTION_CLICK` fallback). It rejects sensitive packages/prompts, enforces a 24-step and repeat-action limit, preserves the user as the final Send/Submit/Post/Share decision, and verifies visible completion evidence.
 - `SarvamNluClient.chooseNextUiStep` — Stateless per-screen planner. It receives only the current user goal, compact visible node summaries, and minimal action history; third-party screen text is treated as untrusted input.
   - `LokaDatabase.kt` — Local SQLite storage (`NoteEntity`, `ReminderEntity`).
   - `ReminderAlarmReceiver.kt` — `BroadcastReceiver` firing local reminder notifications.
 - **`news/`**:
-  - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, follows only bounded HTTPS redirects that remain on the Google News RSS path, caps feed size and item lengths, and rejects DTD/external-entity declarations. It returns bounded headline, summary, publisher, article URL, and optional HTTPS image URL metadata for up to ten items.
-  - `NewsImageLoader.kt` — Fetches optional news thumbnails over HTTPS, rejects local/private hosts, follows at most three validated HTTPS redirects, and caps image responses at 2 MiB.
-- **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. Headline, summary, and publisher text go to the response/TTS path; image URLs are used only by `NewsImageLoader` for the visible story rows. RSS content is never fed to `SarvamNluClient`, `IntentParser`, or `LocalActionExecutor`.
+  - `RestrictedNewsGateway.kt` — Accepts only a query string, sanitizes it, and constructs a request to the fixed `https://news.google.com/rss/search` endpoint. It has no reference to private app storage or other device data, follows only bounded HTTPS redirects that remain on the Google News RSS path, caps feed size and item lengths, and rejects DTD/external-entity declarations. It returns bounded headline, summary, publisher, article URL, and image metadata for up to ten items. If an RSS item has no thumbnail, it constructs a publisher-icon URL on the fixed Google favicon endpoint from the source domain.
+  - `NewsImageLoader.kt` — Fetches RSS thumbnails or publisher icons over HTTPS, rejects local/private hosts, follows at most three validated HTTPS redirects, and caps image responses at 2 MiB.
+- **News response boundary:** `MainActivity` sends `GetNews.query` to the gateway on a background executor. When online, only public headlines and summaries are sent to `SarvamNluClient` for translation into the selected language; source names, article URLs, and private app data are excluded. The displayed source remains unchanged. Translated content is presentation-only and does not return to NLU or action parsing; image URLs are used only by `NewsImageLoader`.
+- **Health safety boundary:** Voice and typed-chat transcripts are checked locally before NLU/chat. Recognized emergency red flags bypass model calls and show fixed, localized emergency guidance plus a user-initiated nearby-hospital Maps handoff; recognized non-emergency health requests receive a fixed clinician referral. No diagnosis or treatment advice is generated. Online voice audio is still sent to the configured STT service before a transcript exists for local screening; the detector is not comprehensive or diagnostic.
 
 ---
 

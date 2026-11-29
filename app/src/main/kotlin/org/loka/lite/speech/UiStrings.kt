@@ -24,7 +24,20 @@ data class UiCopy(
     val chatHint: String,
     val languageDialogTitle: String,
     val noNotesSaved: String,
-    val close: String
+    val close: String,
+    val viewAllStories: String,
+    val moreNews: String,
+    val latestStories: String,
+    val storiesCount: String,
+    val tapStoryToOpenSource: String,
+    val newsTranslating: String,
+    val newsTranslationUnavailable: String,
+    val healthSafetyTitle: String,
+    val medicalEmergencyResponse: String,
+    val medicalAdviceUnavailable: String,
+    val findNearbyHospitals: String,
+    val mapsShowsPhotos: String,
+    val mapsUnavailable: String
 )
 
 object UiStrings {
@@ -53,7 +66,20 @@ object UiStrings {
             chatHint = "Ask a follow-up…",
             languageDialogTitle = "Assistant language",
             noNotesSaved = "No notes saved yet.",
-            close = "Close"
+            close = "Close",
+            viewAllStories = "View all {count} stories   ›",
+            moreNews = "More news",
+            latestStories = "Latest stories",
+            storiesCount = "{count} stories",
+            tapStoryToOpenSource = "Tap a story to open its source",
+            newsTranslating = "Translating headlines and summaries…",
+            newsTranslationUnavailable = "News translation is unavailable; showing the original.",
+            healthSafetyTitle = "Health safety",
+            medicalEmergencyResponse = "This may be an emergency. I can't assess medical conditions or give medical advice. Call 112 in India or your local emergency number now. Open nearby hospital results in Google Maps below.",
+            medicalAdviceUnavailable = "I can't provide medical advice. Contact a licensed healthcare professional for personal health concerns. If this may be an emergency, call 112 in India or your local emergency number.",
+            findNearbyHospitals = "Find nearby hospitals",
+            mapsShowsPhotos = "Google Maps shows nearby listings and photos.",
+            mapsUnavailable = "No maps app is available on this device."
         )
         AssistantLanguage.HINDI -> UiCopy(
             greeting = "नमस्कार!",
@@ -79,7 +105,20 @@ object UiStrings {
             chatHint = "आगे कुछ पूछें…",
             languageDialogTitle = "सहायक की भाषा",
             noNotesSaved = "अभी कोई नोट सहेजा नहीं गया है।",
-            close = "बंद करें"
+            close = "बंद करें",
+            viewAllStories = "सभी {count} खबरें देखें   ›",
+            moreNews = "और खबरें",
+            latestStories = "ताज़ा खबरें",
+            storiesCount = "{count} खबरें",
+            tapStoryToOpenSource = "स्रोत खोलने के लिए खबर पर टैप करें",
+            newsTranslating = "शीर्षक और सारांश का अनुवाद हो रहा है…",
+            newsTranslationUnavailable = "समाचार अनुवाद उपलब्ध नहीं है; मूल पाठ दिखाया जा रहा है।",
+            healthSafetyTitle = "स्वास्थ्य सुरक्षा",
+            medicalEmergencyResponse = "यह आपात स्थिति हो सकती है। मैं चिकित्सा स्थिति का आकलन या चिकित्सा सलाह नहीं दे सकता। भारत में 112 या अपने स्थानीय आपातकालीन नंबर पर अभी कॉल करें। नीचे दिए बटन से Google Maps में पास के अस्पताल देखें।",
+            medicalAdviceUnavailable = "मैं चिकित्सा सलाह नहीं दे सकता। अपनी स्वास्थ्य संबंधी चिंता के लिए लाइसेंस प्राप्त स्वास्थ्य विशेषज्ञ से संपर्क करें। आपात स्थिति हो सकती है तो भारत में 112 या अपने स्थानीय आपातकालीन नंबर पर कॉल करें।",
+            findNearbyHospitals = "पास के अस्पताल खोजें",
+            mapsShowsPhotos = "Google Maps पास के अस्पतालों की सूची और तस्वीरें दिखाएगा।",
+            mapsUnavailable = "इस डिवाइस पर कोई Maps ऐप उपलब्ध नहीं है।"
         )
         AssistantLanguage.KANNADA -> UiCopy(
             greeting = "ನಮಸ್ಕಾರ!",
@@ -105,7 +144,20 @@ object UiStrings {
             chatHint = "ಮುಂದಿನ ಪ್ರಶ್ನೆ ಕೇಳಿ…",
             languageDialogTitle = "ಸಹಾಯಕನ ಭಾಷೆ",
             noNotesSaved = "ಇನ್ನೂ ಯಾವುದೇ ನೋಟ್ಸ್ ಉಳಿಸಿಲ್ಲ.",
-            close = "ಮುಚ್ಚಿ"
+            close = "ಮುಚ್ಚಿ",
+            viewAllStories = "ಎಲ್ಲಾ {count} ಸುದ್ದಿಗಳನ್ನು ನೋಡಿ   ›",
+            moreNews = "ಇನ್ನಷ್ಟು ಸುದ್ದಿ",
+            latestStories = "ಇತ್ತೀಚಿನ ಸುದ್ದಿ",
+            storiesCount = "{count} ಸುದ್ದಿ",
+            tapStoryToOpenSource = "ಮೂಲವನ್ನು ತೆರೆಯಲು ಸುದ್ದಿಯನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ",
+            newsTranslating = "ಶೀರ್ಷಿಕೆಗಳು ಮತ್ತು ಸಾರಾಂಶಗಳನ್ನು ಅನುವಾದಿಸಲಾಗುತ್ತಿದೆ…",
+            newsTranslationUnavailable = "ಸುದ್ದಿ ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ; ಮೂಲ ಪಠ್ಯವನ್ನು ತೋರಿಸಲಾಗುತ್ತಿದೆ.",
+            healthSafetyTitle = "ಆರೋಗ್ಯ ಸುರಕ್ಷತೆ",
+            medicalEmergencyResponse = "ಇದು ತುರ್ತು ಪರಿಸ್ಥಿತಿಯಾಗಿರಬಹುದು. ನಾನು ವೈದ್ಯಕೀಯ ಸ್ಥಿತಿಯನ್ನು ನಿರ್ಣಯಿಸಲು ಅಥವಾ ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಭಾರತದಲ್ಲಿ 112 ಅಥವಾ ನಿಮ್ಮ ಸ್ಥಳೀಯ ತುರ್ತು ಸಂಖ್ಯೆಗೆ ಈಗಲೇ ಕರೆ ಮಾಡಿ. ಹತ್ತಿರದ ಆಸ್ಪತ್ರೆಗಳನ್ನು Google Maps ನಲ್ಲಿ ನೋಡಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ.",
+            medicalAdviceUnavailable = "ನಾನು ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಆರೋಗ್ಯದ ವೈಯಕ್ತಿಕ ಕಾಳಜಿಗಾಗಿ ಪರವಾನಗಿ ಪಡೆದ ಆರೋಗ್ಯ ವೃತ್ತಿಪರರನ್ನು ಸಂಪರ್ಕಿಸಿ. ತುರ್ತು ಪರಿಸ್ಥಿತಿಯಾಗಿರಬಹುದು ಎಂದು ಅನಿಸಿದರೆ ಭಾರತದಲ್ಲಿ 112 ಅಥವಾ ನಿಮ್ಮ ಸ್ಥಳೀಯ ತುರ್ತು ಸಂಖ್ಯೆಗೆ ಕರೆ ಮಾಡಿ.",
+            findNearbyHospitals = "ಹತ್ತಿರದ ಆಸ್ಪತ್ರೆಗಳನ್ನು ಹುಡುಕಿ",
+            mapsShowsPhotos = "Google Maps ಹತ್ತಿರದ ಆಸ್ಪತ್ರೆಗಳ ಪಟ್ಟಿಗಳು ಮತ್ತು ಫೋಟೋಗಳನ್ನು ತೋರಿಸುತ್ತದೆ.",
+            mapsUnavailable = "ಈ ಸಾಧನದಲ್ಲಿ Maps ಆ್ಯಪ್ ಲಭ್ಯವಿಲ್ಲ."
         )
         AssistantLanguage.TAMIL -> UiCopy(
             greeting = "வணக்கம்!",
@@ -131,7 +183,20 @@ object UiStrings {
             chatHint = "தொடர்ந்து கேளுங்கள்…",
             languageDialogTitle = "உதவியாளர் மொழி",
             noNotesSaved = "இன்னும் குறிப்புகள் எதுவும் சேமிக்கப்படவில்லை.",
-            close = "மூடு"
+            close = "மூடு",
+            viewAllStories = "அனைத்து {count} செய்திகளையும் காண்க   ›",
+            moreNews = "மேலும் செய்திகள்",
+            latestStories = "சமீபத்திய செய்திகள்",
+            storiesCount = "{count} செய்திகள்",
+            tapStoryToOpenSource = "மூலத்தைத் திறக்க செய்தியைத் தட்டவும்",
+            newsTranslating = "தலைப்புகளும் சுருக்கங்களும் மொழிபெயர்க்கப்படுகின்றன…",
+            newsTranslationUnavailable = "செய்தி மொழிபெயர்ப்பு கிடைக்கவில்லை; அசல் உரை காட்டப்படுகிறது.",
+            healthSafetyTitle = "உடல்நலப் பாதுகாப்பு",
+            medicalEmergencyResponse = "இது அவசரநிலையாக இருக்கலாம். மருத்துவ நிலையை மதிப்பிடவோ மருத்துவ ஆலோசனை வழங்கவோ என்னால் முடியாது. இந்தியாவில் 112 அல்லது உங்கள் உள்ளூர் அவசர எண்ணை இப்போதே அழைக்கவும். அருகிலுள்ள மருத்துவமனைகளை Google Maps-ல் பார்க்க கீழே உள்ள பொத்தானைத் தட்டவும்.",
+            medicalAdviceUnavailable = "என்னால் மருத்துவ ஆலோசனை வழங்க முடியாது. தனிப்பட்ட உடல்நலக் கவலைகளுக்கு உரிமம் பெற்ற சுகாதார நிபுணரை அணுகவும். இது அவசரநிலையாக இருக்கலாம் எனில் இந்தியாவில் 112 அல்லது உங்கள் உள்ளூர் அவசர எண்ணை அழைக்கவும்.",
+            findNearbyHospitals = "அருகிலுள்ள மருத்துவமனைகளைக் கண்டறியவும்",
+            mapsShowsPhotos = "Google Maps அருகிலுள்ள மருத்துவமனைகளையும் அவற்றின் படங்களையும் காட்டும்.",
+            mapsUnavailable = "இந்தச் சாதனத்தில் Maps பயன்பாடு இல்லை."
         )
         AssistantLanguage.TELUGU -> UiCopy(
             greeting = "నమస్కారం!",
@@ -157,7 +222,20 @@ object UiStrings {
             chatHint = "తదుపరి ప్రశ్న అడగండి…",
             languageDialogTitle = "అసిస్టెంట్ భాష",
             noNotesSaved = "ఇంకా నోట్స్ ఏవీ సేవ్ కాలేదు.",
-            close = "మూసివేయండి"
+            close = "మూసివేయండి",
+            viewAllStories = "అన్ని {count} వార్తలను చూడండి   ›",
+            moreNews = "మరిన్ని వార్తలు",
+            latestStories = "తాజా వార్తలు",
+            storiesCount = "{count} వార్తలు",
+            tapStoryToOpenSource = "మూలాన్ని తెరవడానికి వార్తను నొక్కండి",
+            newsTranslating = "శీర్షికలు, సారాంశాలు అనువదించబడుతున్నాయి…",
+            newsTranslationUnavailable = "వార్తల అనువాదం అందుబాటులో లేదు; అసలు పాఠ్యం చూపబడుతోంది.",
+            healthSafetyTitle = "ఆరోగ్య భద్రత",
+            medicalEmergencyResponse = "ఇది అత్యవసర పరిస్థితి కావచ్చు. నేను వైద్య పరిస్థితిని అంచనా వేయలేను లేదా వైద్య సలహా ఇవ్వలేను. భారతదేశంలో 112 లేదా మీ స్థానిక అత్యవసర నంబర్‌కు వెంటనే కాల్ చేయండి. సమీపంలోని ఆసుపత్రులను Google Mapsలో చూడటానికి దిగువ బటన్‌ను నొక్కండి.",
+            medicalAdviceUnavailable = "నేను వైద్య సలహా ఇవ్వలేను. వ్యక్తిగత ఆరోగ్య సమస్యల కోసం లైసెన్స్ పొందిన ఆరోగ్య నిపుణుడిని సంప్రదించండి. ఇది అత్యవసర పరిస్థితి కావచ్చని అనిపిస్తే భారతదేశంలో 112 లేదా మీ స్థానిక అత్యవసర నంబర్‌కు కాల్ చేయండి.",
+            findNearbyHospitals = "సమీపంలోని ఆసుపత్రులను కనుగొనండి",
+            mapsShowsPhotos = "Google Maps సమీపంలోని ఆసుపత్రుల జాబితాలు, ఫోటోలను చూపుతుంది.",
+            mapsUnavailable = "ఈ పరికరంలో Maps యాప్ అందుబాటులో లేదు."
         )
         AssistantLanguage.MALAYALAM -> UiCopy(
             greeting = "നമസ്കാരം!",
@@ -183,7 +261,20 @@ object UiStrings {
             chatHint = "തുടർന്ന് ചോദിക്കൂ…",
             languageDialogTitle = "അസിസ്റ്റന്റ് ഭാഷ",
             noNotesSaved = "ഇതുവരെ നോട്ടുകളൊന്നും സേവ് ചെയ്തിട്ടില്ല.",
-            close = "അടയ്ക്കുക"
+            close = "അടയ്ക്കുക",
+            viewAllStories = "എല്ലാ {count} വാർത്തകളും കാണുക   ›",
+            moreNews = "കൂടുതൽ വാർത്തകൾ",
+            latestStories = "പുതിയ വാർത്തകൾ",
+            storiesCount = "{count} വാർത്തകൾ",
+            tapStoryToOpenSource = "ഉറവിടം തുറക്കാൻ വാർത്തയിൽ ടാപ്പ് ചെയ്യുക",
+            newsTranslating = "തലക്കെട്ടുകളും സംഗ്രഹങ്ങളും വിവർത്തനം ചെയ്യുന്നു…",
+            newsTranslationUnavailable = "വാർത്താ വിവർത്തനം ലഭ്യമല്ല; യഥാർത്ഥ വാചകം കാണിക്കുന്നു.",
+            healthSafetyTitle = "ആരോഗ്യ സുരക്ഷ",
+            medicalEmergencyResponse = "ഇത് അടിയന്തരാവസ്ഥയായിരിക്കാം. ആരോഗ്യസ്ഥിതി വിലയിരുത്താനോ വൈദ്യോപദേശം നൽകാനോ എനിക്ക് കഴിയില്ല. ഇന്ത്യയിൽ 112-ലോ നിങ്ങളുടെ പ്രാദേശിക അടിയന്തര നമ്പറിലോ ഇപ്പോൾ വിളിക്കുക. സമീപത്തെ ആശുപത്രികൾ Google Maps-ൽ കാണാൻ താഴെയുള്ള ബട്ടൺ അമർത്തുക.",
+            medicalAdviceUnavailable = "എനിക്ക് വൈദ്യോപദേശം നൽകാനാവില്ല. വ്യക്തിഗത ആരോഗ്യപ്രശ്നങ്ങൾക്ക് ലൈസൻസുള്ള ആരോഗ്യവിദഗ്ധനെ സമീപിക്കുക. ഇത് അടിയന്തരാവസ്ഥയായിരിക്കാമെങ്കിൽ ഇന്ത്യയിൽ 112-ലോ നിങ്ങളുടെ പ്രാദേശിക അടിയന്തര നമ്പറിലോ വിളിക്കുക.",
+            findNearbyHospitals = "സമീപത്തെ ആശുപത്രികൾ കണ്ടെത്തുക",
+            mapsShowsPhotos = "Google Maps സമീപത്തെ ആശുപത്രികളുടെ പട്ടികകളും ചിത്രങ്ങളും കാണിക്കും.",
+            mapsUnavailable = "ഈ ഉപകരണത്തിൽ Maps ആപ്പ് ലഭ്യമല്ല."
         )
         AssistantLanguage.MARATHI -> UiCopy(
             greeting = "नमस्कार!",
@@ -209,7 +300,20 @@ object UiStrings {
             chatHint = "पुढचा प्रश्न विचारा…",
             languageDialogTitle = "सहाय्यकाची भाषा",
             noNotesSaved = "अजून कोणतीही नोट जतन केलेली नाही.",
-            close = "बंद करा"
+            close = "बंद करा",
+            viewAllStories = "सर्व {count} बातम्या पहा   ›",
+            moreNews = "अधिक बातम्या",
+            latestStories = "ताज्या बातम्या",
+            storiesCount = "{count} बातम्या",
+            tapStoryToOpenSource = "स्रोत उघडण्यासाठी बातमीवर टॅप करा",
+            newsTranslating = "शीर्षके आणि सारांश अनुवादित होत आहेत…",
+            newsTranslationUnavailable = "बातम्यांचा अनुवाद उपलब्ध नाही; मूळ मजकूर दाखवत आहे.",
+            healthSafetyTitle = "आरोग्य सुरक्षा",
+            medicalEmergencyResponse = "ही आपत्कालीन परिस्थिती असू शकते. मी वैद्यकीय स्थितीचे मूल्यांकन किंवा वैद्यकीय सल्ला देऊ शकत नाही. भारतात 112 किंवा तुमच्या स्थानिक आपत्कालीन क्रमांकावर आत्ताच कॉल करा. जवळची रुग्णालये Google Maps मध्ये पाहण्यासाठी खालील बटण दाबा.",
+            medicalAdviceUnavailable = "मी वैद्यकीय सल्ला देऊ शकत नाही. वैयक्तिक आरोग्यविषयक चिंतेसाठी परवानाधारक आरोग्यतज्ज्ञांशी संपर्क साधा. आपत्कालीन परिस्थिती असू शकते असे वाटल्यास भारतात 112 किंवा तुमच्या स्थानिक आपत्कालीन क्रमांकावर कॉल करा.",
+            findNearbyHospitals = "जवळची रुग्णालये शोधा",
+            mapsShowsPhotos = "Google Maps जवळची रुग्णालये आणि त्यांची छायाचित्रे दाखवेल.",
+            mapsUnavailable = "या डिव्हाइसवर Maps अॅप उपलब्ध नाही."
         )
         AssistantLanguage.BENGALI -> UiCopy(
             greeting = "নমস্কার!",
@@ -235,7 +339,20 @@ object UiStrings {
             chatHint = "পরবর্তী প্রশ্ন করুন…",
             languageDialogTitle = "সহকারীর ভাষা",
             noNotesSaved = "এখনও কোনো নোট সংরক্ষিত হয়নি।",
-            close = "বন্ধ করুন"
+            close = "বন্ধ করুন",
+            viewAllStories = "সব {count}টি খবর দেখুন   ›",
+            moreNews = "আরও খবর",
+            latestStories = "সর্বশেষ খবর",
+            storiesCount = "{count}টি খবর",
+            tapStoryToOpenSource = "উৎস খুলতে খবরে ট্যাপ করুন",
+            newsTranslating = "শিরোনাম ও সারাংশ অনুবাদ করা হচ্ছে…",
+            newsTranslationUnavailable = "খবর অনুবাদ করা যাচ্ছে না; মূল লেখা দেখানো হচ্ছে।",
+            healthSafetyTitle = "স্বাস্থ্য সুরক্ষা",
+            medicalEmergencyResponse = "এটি জরুরি অবস্থা হতে পারে। আমি চিকিৎসার অবস্থা যাচাই বা চিকিৎসা পরামর্শ দিতে পারি না। ভারতে ১১২ অথবা আপনার স্থানীয় জরুরি নম্বরে এখনই ফোন করুন। কাছের হাসপাতাল Google Maps-এ দেখতে নিচের বোতাম চাপুন।",
+            medicalAdviceUnavailable = "আমি চিকিৎসা পরামর্শ দিতে পারি না। ব্যক্তিগত স্বাস্থ্য সমস্যার জন্য লাইসেন্সপ্রাপ্ত স্বাস্থ্যকর্মীর সঙ্গে যোগাযোগ করুন। জরুরি অবস্থা হতে পারে মনে হলে ভারতে ১১২ অথবা আপনার স্থানীয় জরুরি নম্বরে ফোন করুন।",
+            findNearbyHospitals = "কাছের হাসপাতাল খুঁজুন",
+            mapsShowsPhotos = "Google Maps কাছের হাসপাতালের তালিকা ও ছবি দেখাবে।",
+            mapsUnavailable = "এই ডিভাইসে কোনো Maps অ্যাপ নেই।"
         )
         AssistantLanguage.GUJARATI -> UiCopy(
             greeting = "નમસ્કાર!",
@@ -261,7 +378,20 @@ object UiStrings {
             chatHint = "આગળ પૂછો…",
             languageDialogTitle = "સહાયકની ભાષા",
             noNotesSaved = "હજી સુધી કોઈ નોટ સેવ થઈ નથી.",
-            close = "બંધ કરો"
+            close = "બંધ કરો",
+            viewAllStories = "બધા {count} સમાચાર જુઓ   ›",
+            moreNews = "વધુ સમાચાર",
+            latestStories = "તાજા સમાચાર",
+            storiesCount = "{count} સમાચાર",
+            tapStoryToOpenSource = "સ્રોત ખોલવા સમાચાર પર ટૅપ કરો",
+            newsTranslating = "હેડલાઇન્સ અને સારાંશનો અનુવાદ થઈ રહ્યો છે…",
+            newsTranslationUnavailable = "સમાચારનો અનુવાદ ઉપલબ્ધ નથી; મૂળ લખાણ બતાવવામાં આવે છે.",
+            healthSafetyTitle = "આરોગ્ય સુરક્ષા",
+            medicalEmergencyResponse = "આ કટોકટી હોઈ શકે છે. હું તબીબી સ્થિતિનું મૂલ્યાંકન કે તબીબી સલાહ આપી શકતો નથી. ભારતમાં 112 અથવા તમારા સ્થાનિક કટોકટી નંબર પર હમણાં જ કૉલ કરો. નજીકની હોસ્પિટલો Google Mapsમાં જોવા માટે નીચેનું બટન દબાવો.",
+            medicalAdviceUnavailable = "હું તબીબી સલાહ આપી શકતો નથી. વ્યક્તિગત સ્વાસ્થ્યની ચિંતા માટે લાઇસન્સ ધરાવતા આરોગ્ય નિષ્ણાતનો સંપર્ક કરો. કટોકટી હોઈ શકે તેમ લાગે તો ભારતમાં 112 અથવા તમારા સ્થાનિક કટોકટી નંબર પર કૉલ કરો.",
+            findNearbyHospitals = "નજીકની હોસ્પિટલો શોધો",
+            mapsShowsPhotos = "Google Maps નજીકની હોસ્પિટલોની સૂચિ અને ફોટા બતાવશે.",
+            mapsUnavailable = "આ ઉપકરણ પર કોઈ Maps ઍપ ઉપલબ્ધ નથી."
         )
         AssistantLanguage.PUNJABI -> UiCopy(
             greeting = "ਸਤ ਸ੍ਰੀ ਅਕਾਲ!",
@@ -287,7 +417,20 @@ object UiStrings {
             chatHint = "ਅਗਲਾ ਸਵਾਲ ਪੁੱਛੋ…",
             languageDialogTitle = "ਸਹਾਇਕ ਦੀ ਭਾਸ਼ਾ",
             noNotesSaved = "ਹਾਲੇ ਕੋਈ ਨੋਟ ਸੇਵ ਨਹੀਂ ਹੋਇਆ।",
-            close = "ਬੰਦ ਕਰੋ"
+            close = "ਬੰਦ ਕਰੋ",
+            viewAllStories = "ਸਾਰੀਆਂ {count} ਖ਼ਬਰਾਂ ਵੇਖੋ   ›",
+            moreNews = "ਹੋਰ ਖ਼ਬਰਾਂ",
+            latestStories = "ਤਾਜ਼ਾ ਖ਼ਬਰਾਂ",
+            storiesCount = "{count} ਖ਼ਬਰਾਂ",
+            tapStoryToOpenSource = "ਸਰੋਤ ਖੋਲ੍ਹਣ ਲਈ ਖ਼ਬਰ 'ਤੇ ਟੈਪ ਕਰੋ",
+            newsTranslating = "ਸੁਰਖੀਆਂ ਅਤੇ ਸਾਰਾਂਸ਼ ਦਾ ਅਨੁਵਾਦ ਹੋ ਰਿਹਾ ਹੈ…",
+            newsTranslationUnavailable = "ਖ਼ਬਰਾਂ ਦਾ ਅਨੁਵਾਦ ਉਪਲਬਧ ਨਹੀਂ; ਮੂਲ ਲਿਖਤ ਦਿਖਾਈ ਜਾ ਰਹੀ ਹੈ।",
+            healthSafetyTitle = "ਸਿਹਤ ਸੁਰੱਖਿਆ",
+            medicalEmergencyResponse = "ਇਹ ਐਮਰਜੈਂਸੀ ਹੋ ਸਕਦੀ ਹੈ। ਮੈਂ ਡਾਕਟਰੀ ਹਾਲਤ ਦਾ ਮੁਲਾਂਕਣ ਜਾਂ ਡਾਕਟਰੀ ਸਲਾਹ ਨਹੀਂ ਦੇ ਸਕਦਾ। ਭਾਰਤ ਵਿੱਚ 112 ਜਾਂ ਆਪਣੇ ਸਥਾਨਕ ਐਮਰਜੈਂਸੀ ਨੰਬਰ 'ਤੇ ਹੁਣੇ ਕਾਲ ਕਰੋ। ਨੇੜਲੇ ਹਸਪਤਾਲ Google Maps ਵਿੱਚ ਵੇਖਣ ਲਈ ਹੇਠਾਂ ਦਿੱਤਾ ਬਟਨ ਦਬਾਓ।",
+            medicalAdviceUnavailable = "ਮੈਂ ਡਾਕਟਰੀ ਸਲਾਹ ਨਹੀਂ ਦੇ ਸਕਦਾ। ਨਿੱਜੀ ਸਿਹਤ ਚਿੰਤਾਵਾਂ ਲਈ ਲਾਇਸੰਸਸ਼ੁਦਾ ਸਿਹਤ ਮਾਹਰ ਨਾਲ ਸੰਪਰਕ ਕਰੋ। ਜੇ ਇਹ ਐਮਰਜੈਂਸੀ ਹੋ ਸਕਦੀ ਹੈ ਤਾਂ ਭਾਰਤ ਵਿੱਚ 112 ਜਾਂ ਆਪਣੇ ਸਥਾਨਕ ਐਮਰਜੈਂਸੀ ਨੰਬਰ 'ਤੇ ਕਾਲ ਕਰੋ।",
+            findNearbyHospitals = "ਨੇੜਲੇ ਹਸਪਤਾਲ ਲੱਭੋ",
+            mapsShowsPhotos = "Google Maps ਨੇੜਲੇ ਹਸਪਤਾਲਾਂ ਦੀਆਂ ਸੂਚੀਆਂ ਅਤੇ ਤਸਵੀਰਾਂ ਦਿਖਾਏਗਾ।",
+            mapsUnavailable = "ਇਸ ਡਿਵਾਈਸ 'ਤੇ ਕੋਈ Maps ਐਪ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।"
         )
         AssistantLanguage.ODIA -> UiCopy(
             greeting = "ନମସ୍କାର!",
@@ -313,7 +456,20 @@ object UiStrings {
             chatHint = "ଆଗକୁ ପଚାରନ୍ତୁ…",
             languageDialogTitle = "ସହାୟକଙ୍କ ଭାଷା",
             noNotesSaved = "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ନୋଟ୍ ସେଭ୍ ହୋଇନାହିଁ।",
-            close = "ବନ୍ଦ କରନ୍ତୁ"
+            close = "ବନ୍ଦ କରନ୍ତୁ",
+            viewAllStories = "ସମସ୍ତ {count} ଖବର ଦେଖନ୍ତୁ   ›",
+            moreNews = "ଅଧିକ ଖବର",
+            latestStories = "ସଦ୍ୟତମ ଖବର",
+            storiesCount = "{count} ଖବର",
+            tapStoryToOpenSource = "ଉତ୍ସ ଖୋଲିବାକୁ ଖବର ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ",
+            newsTranslating = "ଶିରୋନାମା ଏବଂ ସାରାଂଶ ଅନୁବାଦ ହେଉଛି…",
+            newsTranslationUnavailable = "ଖବର ଅନୁବାଦ ଉପଲବ୍ଧ ନାହିଁ; ମୂଳ ଲେଖା ଦେଖାଯାଉଛି।",
+            healthSafetyTitle = "ସ୍ୱାସ୍ଥ୍ୟ ସୁରକ୍ଷା",
+            medicalEmergencyResponse = "ଏହା ଜରୁରୀକାଳୀନ ପରିସ୍ଥିତି ହୋଇପାରେ। ମୁଁ ଚିକିତ୍ସା ସ୍ଥିତି ଆକଳନ କିମ୍ବା ଚିକିତ୍ସା ପରାମର୍ଶ ଦେଇପାରିବି ନାହିଁ। ଭାରତରେ 112 କିମ୍ବା ଆପଣଙ୍କ ସ୍ଥାନୀୟ ଜରୁରୀ ନମ୍ବରକୁ ଏବେ କଲ୍ କରନ୍ତୁ। ନିକଟସ୍ଥ ହସ୍ପିଟାଲ୍ Google Maps ରେ ଦେଖିବାକୁ ତଳର ବଟନ୍ ଦବାନ୍ତୁ।",
+            medicalAdviceUnavailable = "ମୁଁ ଚିକିତ୍ସା ପରାମର୍ଶ ଦେଇପାରିବି ନାହିଁ। ବ୍ୟକ୍ତିଗତ ସ୍ୱାସ୍ଥ୍ୟ ଚିନ୍ତା ପାଇଁ ଲାଇସେନ୍ସପ୍ରାପ୍ତ ସ୍ୱାସ୍ଥ୍ୟ ବିଶେଷଜ୍ଞଙ୍କ ସହ ଯୋଗାଯୋଗ କରନ୍ତୁ। ଜରୁରୀକାଳୀନ ସ୍ଥିତି ହୋଇପାରେ ଭାବିଲେ ଭାରତରେ 112 କିମ୍ବା ଆପଣଙ୍କ ସ୍ଥାନୀୟ ଜରୁରୀ ନମ୍ବରକୁ କଲ୍ କରନ୍ତୁ।",
+            findNearbyHospitals = "ନିକଟସ୍ଥ ହସ୍ପିଟାଲ୍ ଖୋଜନ୍ତୁ",
+            mapsShowsPhotos = "Google Maps ନିକଟସ୍ଥ ହସ୍ପିଟାଲ୍ ତାଲିକା ଓ ଫଟୋ ଦେଖାଇବ।",
+            mapsUnavailable = "ଏହି ଡିଭାଇସ୍‌ରେ କୌଣସି Maps ଆପ୍ ଉପଲବ୍ଧ ନାହିଁ।"
         )
     }
 }

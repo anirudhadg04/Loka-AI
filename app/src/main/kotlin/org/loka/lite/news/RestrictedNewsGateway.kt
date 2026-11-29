@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -16,7 +17,8 @@ data class NewsItem(
     val summary: String,
     val source: String = "",
     val imageUrl: String? = null,
-    val articleUrl: String? = null
+    val articleUrl: String? = null,
+    val imageIsPublisherIcon: Boolean = false
 )
 
 sealed class NewsFetchResult {
@@ -175,7 +177,18 @@ class RestrictedNewsGateway {
                             .takeUnless { it.isNullOrBlank() }
                             ?: element.getElementsByTagName("guid").item(0)?.textContent?.trim()
                     )
-                    add(NewsItem(title.take(MAX_SUMMARY_CHARS), summary, source, findImageUrl(element, rawDescription), articleUrl))
+                    val imageUrl = findImageUrl(element, rawDescription)
+                    val publisherIconUrl = if (imageUrl == null) findPublisherIconUrl(element) else null
+                    add(
+                        NewsItem(
+                            title = title.take(MAX_SUMMARY_CHARS),
+                            summary = summary,
+                            source = source,
+                            imageUrl = imageUrl ?: publisherIconUrl,
+                            articleUrl = articleUrl,
+                            imageIsPublisherIcon = publisherIconUrl != null
+                        )
+                    )
                 }
             }
         }
@@ -210,6 +223,19 @@ class RestrictedNewsGateway {
                 .find(decoded)?.groupValues?.getOrNull(1)
             return safeHttpsUrl(imgSrc) ?: Regex("(?is)<\\s*img\\b[^>]*?\\bsrc\\s*=\\s*([^\\s>]+)")
                 .find(decoded)?.groupValues?.getOrNull(1)?.trim('"', '\'')?.let(::safeHttpsUrl)
+        }
+
+        private fun findPublisherIconUrl(item: Element): String? {
+            val source = item.getElementsByTagName("source").item(0) as? Element ?: return null
+            val sourceUri = runCatching { java.net.URI(source.getAttribute("url")) }.getOrNull() ?: return null
+            val host = sourceUri.host?.lowercase(Locale.ROOT) ?: return null
+            if (!sourceUri.scheme.equals("https", ignoreCase = true) ||
+                sourceUri.userInfo != null ||
+                host.length > 253 ||
+                !host.matches(Regex("""(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"""))
+            ) return null
+            val encodedHost = URLEncoder.encode(host, StandardCharsets.UTF_8.name())
+            return "https://www.google.com/s2/favicons?domain=$encodedHost&sz=128"
         }
 
         private fun safeHttpsUrl(raw: String?): String? {

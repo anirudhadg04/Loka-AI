@@ -59,10 +59,13 @@ import org.loka.lite.engine.ClarificationSession
 import org.loka.lite.engine.ConfirmationReply
 import org.loka.lite.engine.ConfirmationReplyParser
 import org.loka.lite.engine.DynamicNluRouter
+import org.loka.lite.engine.SnakeGameCommand
 import org.loka.lite.engine.LanguageMix
 import org.loka.lite.engine.LanguageMixDetector
 import org.loka.lite.engine.LokaIntent
 import org.loka.lite.engine.LokaPipeline
+import org.loka.lite.engine.MedicalSafetyAnalyzer
+import org.loka.lite.engine.MedicalSafetyLevel
 import org.loka.lite.engine.ParsedUtterance
 import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.execution.ExecutionCoordinator
@@ -107,7 +110,11 @@ class MainActivity : Activity() {
     private enum class RecordingState { READY, LISTENING, PROCESSING }
     private enum class WorkspaceTab { ACTIONS, CHAT }
 
-    private data class ChatEntry(val role: String, val text: String)
+    private data class ChatEntry(
+        val role: String,
+        val text: String,
+        val medicalSafetyLevel: MedicalSafetyLevel? = null
+    )
     private data class ChatThread(
         val id: String,
         var title: String,
@@ -148,6 +155,7 @@ class MainActivity : Activity() {
     private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
+    private var appliedAssistantLanguage: AssistantLanguage? = null
     private val sarvamClient: SarvamNluClient? = BuildConfig.SARVAM_API_KEY.takeIf(String::isNotBlank)?.let { key ->
         SarvamNluClient(
             apiKey = key,
@@ -184,6 +192,7 @@ class MainActivity : Activity() {
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
     private lateinit var responseActionsLayout: LinearLayout
+    private lateinit var medicalSafetyLayout: LinearLayout
     private lateinit var newsResultsLayout: LinearLayout
     private lateinit var notesButton: Button
     private lateinit var gatewayLogToggleButton: Button
@@ -202,7 +211,15 @@ class MainActivity : Activity() {
     private var lastActionReplyText = ""
     private var lastActionReplyMix = LanguageMix.ENGLISH
     private var lastActionSpeechLanguageCode: String? = null
+    private var lastCompletedActionSequence: ActionSequence? = null
     private var pendingActionSequence: ActionSequence? = null
+    private var latestNewsItems: List<NewsItem> = emptyList()
+    private var displayedNewsItems: List<NewsItem> = emptyList()
+    private var latestNewsQuery: String? = null
+    private var latestNewsSequence: ActionSequence? = null
+    private var latestNewsResponseIndex: Int? = null
+    private var newsTranslationGeneration = 0
+    private var currentMedicalSafetyLevel: MedicalSafetyLevel? = null
     private var awaitingDeleteConfirmation: Boolean = false
     private val clarificationSession = ClarificationSession()
     @Volatile private var uiAutomationActive = false
@@ -573,6 +590,11 @@ class MainActivity : Activity() {
         card.addView(responseActionsLayout, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(10)
         })
+        medicalSafetyLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        card.addView(medicalSafetyLayout, matchWidthWrap())
         newsResultsLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -919,9 +941,19 @@ class MainActivity : Activity() {
     private fun updateLanguagePreferenceLabel() {
         if (!::brandTitle.isInitialized || !::greetingText.isInitialized) return
         val language = selectedAssistantLanguage
+        val languageChanged = appliedAssistantLanguage != null && appliedAssistantLanguage != language
+        appliedAssistantLanguage = language
         greetingText.text = uiCopy().greeting
         brandTitle.contentDescription = "Loka AI. Choose assistant language. Current selection: ${language.displayName}."
         applyLocalizedUi()
+        currentMedicalSafetyLevel?.let(::applyMedicalSafetyCopy)
+        if (languageChanged &&
+            ::newsResultsLayout.isInitialized &&
+            newsResultsLayout.visibility == View.VISIBLE &&
+            latestNewsItems.isNotEmpty()
+        ) {
+            translateLatestNewsForSelectedLanguage()
+        }
     }
 
     private fun applyLocalizedUi() {
@@ -1077,6 +1109,19 @@ class MainActivity : Activity() {
             handleDeleteConfirmationReply(transcript, sttLanguageCode)
             return
         }
+        if (SnakeGameCommand.matches(transcript)) {
+            clarificationSession.clear()
+            pendingActionSequence = null
+            lastCompletedActionSequence = null
+            transcriptText.visibility = View.VISIBLE
+            transcriptText.text = "“$transcript”"
+            responseText.text = org.loka.lite.speech.SnakeGameStrings
+                .forLanguage(selectedAssistantLanguage).opened
+            recordingState = RecordingState.READY
+            renderState()
+            startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
+            return
+        }
         lastActionReplyText = ""
         val activeClarification = clarificationSession.pending
         val effectiveTranscript: String
@@ -1115,8 +1160,8 @@ class MainActivity : Activity() {
         transcriptText.text = transcript
         intentSummaryText.text = "Understanding your voice command…"
         responseText.text = ""
-        newsResultsLayout.removeAllViews()
-        newsResultsLayout.visibility = View.GONE
+        clearLatestNewsPresentation()
+        clearMedicalSafetyNotice()
         recordingState = RecordingState.PROCESSING
         renderState()
         nluExecutor.execute {
@@ -1136,6 +1181,10 @@ class MainActivity : Activity() {
         sttLanguageCode: String?,
         displayTranscript: String = result.originalText
     ) {
+        MedicalSafetyAnalyzer.classify(result.originalText)?.let { level ->
+            showMedicalSafetyResponse(result, level, displayTranscript)
+            return
+        }
         lastActionReplyText = result.formattedResponse
         lastActionReplyMix = result.languageMix
         lastActionSpeechLanguageCode = sttLanguageCode ?: preferredSpeechLanguage()
@@ -1151,6 +1200,100 @@ class MainActivity : Activity() {
         }
         pendingActionSequence = ActionSequence(result, result.intents, result.assistantReply, sttLanguageCode)
         runNextAction()
+    }
+
+    private fun showMedicalSafetyResponse(
+        result: ParsedUtterance,
+        level: MedicalSafetyLevel,
+        displayTranscript: String
+    ) {
+        pendingActionSequence = null
+        lastCompletedActionSequence = null
+        clarificationSession.clear()
+        if (isVoicePlaybackActive) stopActiveVoicePlayback()
+        transcriptText.visibility = View.VISIBLE
+        transcriptText.text = "“$displayTranscript”"
+        currentMedicalSafetyLevel = level
+        applyMedicalSafetyCopy(level)
+        lastActionReplyMix = result.languageMix
+        lastActionSpeechLanguageCode = selectedAssistantLanguage.code
+        voiceResponder.speak(
+            lastActionReplyText,
+            result.languageMix,
+            isOnline = isOnline,
+            sttLanguageCode = selectedAssistantLanguage.code
+        )
+        renderState()
+    }
+
+    private fun applyMedicalSafetyCopy(level: MedicalSafetyLevel) {
+        val copy = uiCopy()
+        val emergency = level == MedicalSafetyLevel.EMERGENCY
+        val reply = if (emergency) copy.medicalEmergencyResponse else copy.medicalAdviceUnavailable
+        intentSummaryText.visibility = View.VISIBLE
+        intentSummaryText.text = copy.healthSafetyTitle
+        responseText.text = reply
+        lastActionReplyText = reply
+        lastActionSpeechLanguageCode = selectedAssistantLanguage.code
+        responseActionsLayout.visibility = View.VISIBLE
+
+        medicalSafetyLayout.removeAllViews()
+        medicalSafetyLayout.visibility = if (emergency) View.VISIBLE else View.GONE
+        if (emergency) {
+            medicalSafetyLayout.addView(createNearbyHospitalsAction(), matchWidthWrap())
+        }
+    }
+
+    private fun clearMedicalSafetyNotice() {
+        currentMedicalSafetyLevel = null
+        if (::medicalSafetyLayout.isInitialized) {
+            medicalSafetyLayout.removeAllViews()
+            medicalSafetyLayout.visibility = View.GONE
+        }
+    }
+
+    private fun createNearbyHospitalsAction(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, dp(12), 0, dp(2))
+        addView(TextView(this@MainActivity).apply {
+            text = uiCopy().findNearbyHospitals
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(getColor(R.color.loka_teal_dark))
+            minHeight = dp(48)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = roundedSurface(0x227C6AFF, dp(999))
+            isClickable = true
+            isFocusable = true
+            contentDescription = uiCopy().findNearbyHospitals
+            setOnClickListener { openNearbyHospitalsInMaps() }
+        }, matchWidthWrap())
+        addView(TextView(this@MainActivity).apply {
+            text = uiCopy().mapsShowsPhotos
+            textSize = 12f
+            setTextColor(getColor(R.color.loka_muted))
+            setPadding(dp(4), dp(7), dp(4), 0)
+        }, matchWidthWrap())
+    }
+
+    private fun openNearbyHospitalsInMaps() {
+        val uri = android.net.Uri.parse(
+            "geo:0,0?q=${android.net.Uri.encode("hospital near me")}"
+        )
+        val googleMapsIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            .setPackage("com.google.android.apps.maps")
+        try {
+            startActivity(googleMapsIntent)
+            return
+        } catch (_: android.content.ActivityNotFoundException) {
+            val genericMapsIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            try {
+                startActivity(android.content.Intent.createChooser(genericMapsIntent, uiCopy().findNearbyHospitals))
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, uiCopy().mapsUnavailable, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun runNextAction() {
@@ -1246,6 +1389,7 @@ class MainActivity : Activity() {
         lastActionReplyText = spokenResponse
         lastActionReplyMix = sequence.utterance.languageMix
         lastActionSpeechLanguageCode = sequence.sttLanguageCode ?: preferredSpeechLanguage()
+        lastCompletedActionSequence = sequence
         val newsQuery = sequence.actions.filterIsInstance<LokaIntent.GetNews>().firstOrNull()?.query
         responseText.text = if (newsQuery != null && newsResultsLayout.visibility == View.VISIBLE) {
             ResponseFormatter.newsHeader(
@@ -1727,6 +1871,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun clearLatestNewsPresentation() {
+        newsTranslationGeneration++
+        latestNewsItems = emptyList()
+        displayedNewsItems = emptyList()
+        latestNewsQuery = null
+        latestNewsSequence = null
+        latestNewsResponseIndex = null
+        if (::newsResultsLayout.isInitialized) {
+            newsResultsLayout.removeAllViews()
+            newsResultsLayout.visibility = View.GONE
+        }
+    }
+
     private fun fetchNews(sequence: ActionSequence, action: LokaIntent.GetNews) {
         responseText.text = actionResponseFormatter.format(
             action,
@@ -1734,8 +1891,7 @@ class MainActivity : Activity() {
             selectedAssistantLanguage,
             isDeliberatelyMixed(sequence)
         )
-        newsResultsLayout.removeAllViews()
-        newsResultsLayout.visibility = View.GONE
+        clearLatestNewsPresentation()
         recordingState = RecordingState.PROCESSING
         renderState()
         val newsLanguageCode = selectedAssistantLanguage.code
@@ -1743,22 +1899,20 @@ class MainActivity : Activity() {
             val result = restrictedNewsGateway.fetch(action.query, newsLanguageCode)
             runOnUiThread {
                 if (isFinishing || isDestroyed || pendingActionSequence !== sequence) return@runOnUiThread
-                recordingState = RecordingState.READY
                 when (result) {
                     is NewsFetchResult.Success -> {
                         gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = "Query sent: ${result.query}\nURL sent: ${result.requestUrl}"
-                        showNewsItems(result.items, result.query)
-                        // Retrieved content is presentation-only; never feed it back into NLU or action routing.
-                        sequence.responses += ResponseFormatter.newsSummary(
-                            result.query,
-                            result.items,
-                            sequence.utterance.languageMix,
-                            selectedAssistantLanguage,
-                            LanguageMixDetector.isDeliberatelyMixed(sequence.utterance.originalText)
-                        )
+                        latestNewsItems = result.items
+                        displayedNewsItems = result.items
+                        latestNewsQuery = result.query
+                        latestNewsSequence = sequence
+                        latestNewsResponseIndex = sequence.responses.size
+                        showNewsItems(result.items, uiCopy().newsTranslating)
+                        translateLatestNewsForSelectedLanguage()
                     }
                     is NewsFetchResult.Failure -> {
+                        recordingState = RecordingState.READY
                         gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = if (result.requestUrl.isBlank()) {
                             "No request sent. The news query was empty after sanitization."
@@ -1781,20 +1935,109 @@ class MainActivity : Activity() {
                         sequence.allActionsSucceeded = false
                     }
                 }
-                sequence.nextActionIndex++
-                runNextAction()
+                if (result is NewsFetchResult.Failure) {
+                    sequence.nextActionIndex++
+                    runNextAction()
+                    renderState()
+                }
+            }
+        }
+    }
+
+    private fun translateLatestNewsForSelectedLanguage() {
+        val items = latestNewsItems
+        val query = latestNewsQuery ?: return
+        if (items.isEmpty()) return
+        val language = selectedAssistantLanguage
+        val requestGeneration = ++newsTranslationGeneration
+        showNewsItems(displayedNewsItems.ifEmpty { items }, uiCopy().newsTranslating)
+
+        newsExecutor.execute {
+            val translationResult = try {
+                val client = sarvamClient ?: throw IllegalStateException("Sarvam API key is missing")
+                Result.success(client.translateNewsItems(items, language))
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            translationResult.exceptionOrNull()?.let { error ->
+                android.util.Log.w("LokaAI", "News translation failed: ${error.javaClass.simpleName}", error)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed ||
+                    requestGeneration != newsTranslationGeneration ||
+                    language != selectedAssistantLanguage ||
+                    items !== latestNewsItems ||
+                    query != latestNewsQuery
+                ) return@runOnUiThread
+
+                val translatedItems = translationResult.getOrNull()
+                displayedNewsItems = translatedItems ?: items
+                showNewsItems(
+                    displayedNewsItems,
+                    if (translatedItems == null) uiCopy().newsTranslationUnavailable else null
+                )
+                val sequence = latestNewsSequence
+                val responseIndex = latestNewsResponseIndex
+                val response = translatedItems?.let {
+                    ResponseFormatter.newsSummary(
+                        query,
+                        it,
+                        sequence?.utterance?.languageMix ?: LanguageMix.ENGLISH,
+                        language,
+                        sequence?.let(::isDeliberatelyMixed) ?: false
+                    )
+                } ?: uiCopy().newsTranslationUnavailable
+                if (sequence != null && responseIndex != null) {
+                    when {
+                        responseIndex == sequence.responses.size -> sequence.responses += response
+                        responseIndex in sequence.responses.indices -> sequence.responses[responseIndex] = response
+                        else -> android.util.Log.w("LokaAI", "News response index is no longer available")
+                    }
+                    if (translatedItems == null) sequence.allActionsSucceeded = false
+                }
+
+                if (sequence != null &&
+                    pendingActionSequence === sequence &&
+                    sequence.actions.getOrNull(sequence.nextActionIndex) is LokaIntent.GetNews
+                ) {
+                    recordingState = RecordingState.READY
+                    sequence.nextActionIndex++
+                    runNextAction()
+                } else {
+                    updateCompletedNewsReply(sequence, query)
+                }
                 renderState()
             }
         }
     }
 
-    private fun showNewsItems(items: List<NewsItem>, query: String) {
+    private fun updateCompletedNewsReply(sequence: ActionSequence?, query: String) {
+        if (sequence == null || lastCompletedActionSequence !== sequence) return
+        lastActionReplyText = sequence.responses.joinToString(" ")
+        lastActionSpeechLanguageCode = selectedAssistantLanguage.code
+        responseText.text = ResponseFormatter.newsHeader(
+            query,
+            sequence.utterance.languageMix,
+            selectedAssistantLanguage,
+            isDeliberatelyMixed(sequence)
+        )
+    }
+
+    private fun showNewsItems(items: List<NewsItem>, translationNotice: String? = null) {
         newsResultsLayout.removeAllViews()
         if (items.isEmpty()) {
             newsResultsLayout.visibility = View.GONE
             return
         }
         newsResultsLayout.visibility = View.VISIBLE
+        translationNotice?.let { notice ->
+            newsResultsLayout.addView(TextView(this).apply {
+                text = notice
+                textSize = 12f
+                setTextColor(getColor(R.color.loka_muted))
+                setPadding(dp(4), dp(10), dp(4), dp(2))
+            }, matchWidthWrap())
+        }
         items.take(3).forEachIndexed { index, item ->
             val card = createNewsCard(item, index)
             newsResultsLayout.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1803,8 +2046,9 @@ class MainActivity : Activity() {
         }
 
         if (items.size > 3) {
+            val copy = uiCopy()
             val viewMoreButton = TextView(this).apply {
-                text = "View all ${items.size.coerceAtMost(10)} stories   ›"
+                text = copy.viewAllStories.replace("{count}", items.size.coerceAtMost(10).toString())
                 textSize = 14f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
@@ -1813,7 +2057,7 @@ class MainActivity : Activity() {
                 background = roundedSurface(0x227C6AFF, dp(999))
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { showMoreNewsDialog(items.take(10), query) }
+                setOnClickListener { showMoreNewsDialog(items.take(10)) }
             }
             newsResultsLayout.addView(viewMoreButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(12)
@@ -1850,7 +2094,11 @@ class MainActivity : Activity() {
             setColorFilter(getColor(R.color.loka_muted))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setBackgroundColor(getColor(R.color.loka_surface))
-            contentDescription = "News image for ${item.title}"
+            contentDescription = if (item.imageIsPublisherIcon) {
+                "Publisher icon for ${item.source}"
+            } else {
+                "News image for ${item.title}"
+            }
             clipToOutline = true
             background = roundedSurface(getColor(R.color.loka_surface), dp(12))
         }
@@ -1912,7 +2160,8 @@ class MainActivity : Activity() {
         setOnClickListener { voiceResponder.stop() }
     }
 
-    private fun showMoreNewsDialog(items: List<NewsItem>, query: String) {
+    private fun showMoreNewsDialog(items: List<NewsItem>) {
+        val copy = uiCopy()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(6))
@@ -1923,13 +2172,13 @@ class MainActivity : Activity() {
         }
         val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         heading.addView(TextView(this).apply {
-            text = "More news"
+            text = copy.moreNews
             textSize = 20f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_navy))
         }, matchWidthWrap())
         heading.addView(TextView(this).apply {
-            text = query
+            text = copy.latestStories
             textSize = 13f
             setTextColor(getColor(R.color.loka_muted))
             maxLines = 2
@@ -1940,7 +2189,7 @@ class MainActivity : Activity() {
             rightMargin = dp(10)
         })
         header.addView(TextView(this).apply {
-            text = "${items.size.coerceAtMost(10)} stories"
+            text = copy.storiesCount.replace("{count}", items.size.coerceAtMost(10).toString())
             textSize = 11f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_teal_dark))
@@ -1952,7 +2201,7 @@ class MainActivity : Activity() {
         header.addView(createSpeechStopButton(), LinearLayout.LayoutParams(dp(42), dp(42)))
         content.addView(header, matchWidthWrap())
         content.addView(TextView(this).apply {
-            text = "Tap a story to open its source"
+            text = copy.tapStoryToOpenSource
             textSize = 12f
             setTextColor(getColor(R.color.loka_muted))
             setPadding(0, dp(8), 0, dp(12))
@@ -1978,7 +2227,7 @@ class MainActivity : Activity() {
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(content)
-            .setPositiveButton("Close", null)
+            .setPositiveButton(copy.close, null)
             .create()
         dialog.setOnShowListener {
             styleLokaDialog(dialog)
@@ -2444,7 +2693,9 @@ class MainActivity : Activity() {
                             val role = m.optString("role")
                             val text = m.optString("text")
                             if ((role == "user" || role == "assistant") && text.isNotBlank()) {
-                                msgs += ChatEntry(role, text)
+                                val safetyName = m.optString("medicalSafetyLevel")
+                                val safetyLevel = MedicalSafetyLevel.values().firstOrNull { it.name == safetyName }
+                                msgs += ChatEntry(role, text, safetyLevel)
                             }
                         }
                     }
@@ -2483,7 +2734,12 @@ class MainActivity : Activity() {
         chatThreads.forEach { thread ->
             val msgs = JSONArray()
             thread.messages.takeLast(MAX_CHAT_MESSAGES).forEach { entry ->
-                msgs.put(JSONObject().put("role", entry.role).put("text", entry.text))
+                msgs.put(
+                    JSONObject()
+                        .put("role", entry.role)
+                        .put("text", entry.text)
+                        .put("medicalSafetyLevel", entry.medicalSafetyLevel?.name ?: JSONObject.NULL)
+                )
             }
             arr.put(
                 JSONObject()
@@ -2573,6 +2829,14 @@ class MainActivity : Activity() {
             ), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
             })
+            if (entry.medicalSafetyLevel == MedicalSafetyLevel.EMERGENCY) {
+                messageColumn.addView(createNearbyHospitalsAction(), LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4)
+                })
+            }
         }
         if (isUser) {
             wrapper.addView(messageColumn)
@@ -2753,6 +3017,66 @@ class MainActivity : Activity() {
         if (isChatSending) return
         val message = (overrideMessage ?: chatInputEdit.text.toString()).trim()
         if (message.isEmpty()) return
+        val thread = activeChat()
+        if (SnakeGameCommand.matches(message)) {
+            val reply = org.loka.lite.speech.SnakeGameStrings
+                .forLanguage(selectedAssistantLanguage).opened
+            chatInputEdit.setText("")
+            thread.messages += ChatEntry("user", message)
+            thread.messages += ChatEntry("assistant", reply)
+            saveChatHistory()
+            renderChatMessages()
+            if (fromVoice) {
+                voiceResponder.speak(
+                    reply,
+                    LanguageMixDetector.detect(message),
+                    isOnline = isOnline,
+                    sttLanguageCode = sttLanguageCode ?: selectedAssistantLanguage.code
+                )
+            }
+            startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
+            return
+        }
+        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(message)
+        if (medicalSafetyLevel != null) {
+            chatInputEdit.setText("")
+            thread.messages += ChatEntry("user", message)
+            val reply = if (medicalSafetyLevel == MedicalSafetyLevel.EMERGENCY) {
+                uiCopy().medicalEmergencyResponse
+            } else {
+                uiCopy().medicalAdviceUnavailable
+            }
+            thread.messages += ChatEntry("assistant", reply, medicalSafetyLevel)
+            saveChatHistory()
+            renderChatMessages()
+            if (fromVoice) {
+                voiceResponder.speak(
+                    reply,
+                    LanguageMixDetector.detect(message),
+                    isOnline = isOnline,
+                    sttLanguageCode = selectedAssistantLanguage.code
+                )
+            }
+            return
+        }
+        val localUtterance = nluRouter.process(
+            message,
+            sttLanguageCode ?: selectedAssistantLanguage.code,
+            isOnline = false
+        )
+        if (localUtterance.intents.any { it is LokaIntent.OpenMaps }) {
+            chatInputEdit.setText("")
+            thread.messages += ChatEntry("user", message)
+            thread.messages += ChatEntry("assistant", localUtterance.formattedResponse)
+            saveChatHistory()
+            renderChatMessages()
+            applyParsedUtterance(
+                localUtterance,
+                sttLanguageCode ?: selectedAssistantLanguage.code,
+                displayTranscript = message
+            )
+            return
+        }
         if (!isOnline || sarvamClient == null) {
             val offlineMsg = org.loka.lite.speech.AssistantReplyStrings
                 .forLanguage(selectedAssistantLanguage).chatOffline
@@ -2761,7 +3085,6 @@ class MainActivity : Activity() {
             return
         }
         chatInputEdit.setText("")
-        val thread = activeChat()
         val priorHistory = thread.messages.map { it.role to it.text }
         thread.messages += ChatEntry("user", message)
         saveChatHistory()

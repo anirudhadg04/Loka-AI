@@ -24,6 +24,30 @@ class DynamicNluRouter(
         isOnline: Boolean
     ): ParsedUtterance {
         val localResult = localPipeline.process(transcript, sttLanguageCode)
+        if (SnakeGameCommand.matches(transcript)) return localResult
+        val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(transcript)
+        if (medicalSafetyLevel != null) {
+            val reply = when (medicalSafetyLevel) {
+                MedicalSafetyLevel.EMERGENCY ->
+                    "This may be an emergency. Call your local emergency number now. I cannot diagnose or provide medical advice."
+                MedicalSafetyLevel.HEALTH_CONCERN ->
+                    "I cannot provide medical advice. Please contact a licensed healthcare professional."
+            }
+            val safeIntent = LokaIntent.DirectAnswer(reply)
+            return localResult.copy(
+                intent = safeIntent,
+                intents = listOf(safeIntent),
+                formattedResponse = reply,
+                assistantReply = null
+            )
+        }
+        // Date/time answers are computed from the current device clock and timezone, not model guesses.
+        if (localResult.intents.any { it is LokaIntent.DirectAnswer }) {
+            return localResult
+        }
+        if (localResult.intents.any { it is LokaIntent.OpenMaps }) {
+            return localResult
+        }
         val client = remoteClient
         if (!isOnline || client == null) return localResult
 

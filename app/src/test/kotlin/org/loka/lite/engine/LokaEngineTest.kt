@@ -387,10 +387,52 @@ class LokaEngineTest {
             NluUnderstandingClient { _, _ -> remote }
         ) { fixedNow }
 
-        val result = router.process("What time is it?", isOnline = true)
-        assertEquals("What time is it?", result.originalText)
+        val result = router.process("Who invented the telescope?", isOnline = true)
+        assertEquals("Who invented the telescope?", result.originalText)
         assertEquals(remote.intent, result.intent)
         assertEquals(remote.assistantReply, result.assistantReply)
+    }
+
+    @Test
+    fun onlineDateTimeQuestionsUseTheDeterministicLocalAnswer() {
+        var remoteCalls = 0
+        val router = DynamicNluRouter(
+            localPipeline = pipeline,
+            remoteClient = NluUnderstandingClient { _, _ ->
+                remoteCalls++
+                ParsedUtterance(
+                    originalText = "",
+                    languageMix = LanguageMix.ENGLISH,
+                    intent = LokaIntent.Clarify("What date do you mean?"),
+                    formattedResponse = "What date do you mean?"
+                )
+            },
+            now = { fixedNow }
+        )
+
+        assertEquals("It is 2:00 PM.", router.process("time", isOnline = true).formattedResponse)
+        assertEquals("It is 2:00 PM.", router.process("What time is it?", isOnline = true).formattedResponse)
+        assertTrue(router.process("2 days from now", isOnline = true).formattedResponse.contains("November 29, 2026"))
+        assertTrue(router.process("in 4 hours", isOnline = true).formattedResponse.contains("6:00 PM"))
+        assertEquals(0, remoteCalls)
+    }
+
+    @Test
+    fun relativeTimeAnswersFollowTheCurrentClockInsteadOfAStoredTime() {
+        var current = fixedNow
+        val dynamicPipeline = LokaPipeline(
+            clock = { current.toInstant().toEpochMilli() },
+            zoneId = zoneId
+        )
+        val router = DynamicNluRouter(
+            localPipeline = dynamicPipeline,
+            remoteClient = null,
+            now = { current }
+        )
+
+        assertTrue(router.process("in 4 hours", isOnline = true).formattedResponse.contains("6:00 PM"))
+        current = current.plusHours(1)
+        assertTrue(router.process("in 4 hours", isOnline = true).formattedResponse.contains("7:00 PM"))
     }
 
     @Test
@@ -650,6 +692,9 @@ class LokaEngineTest {
         val timeRes = pipeline.process("time").intent as LokaIntent.DirectAnswer
         assertTrue(timeRes.reply.contains("2:00 PM"))
 
+        val conversationalTime = pipeline.process("What time is it?").intent as LokaIntent.DirectAnswer
+        assertTrue(conversationalTime.reply.contains("2:00 PM"))
+
         val dateRes = pipeline.process("What is today's date?").intent as LokaIntent.DirectAnswer
         assertTrue(dateRes.reply.contains("November 27, 2026"))
 
@@ -658,6 +703,11 @@ class LokaEngineTest {
 
         val fourHours = pipeline.process("in 4 hours").intent as LokaIntent.DirectAnswer
         assertTrue(fourHours.reply.contains("6:00 PM"))
+
+        val askedFourHours = pipeline.process("What time will it be in 4 hours?").intent as LokaIntent.DirectAnswer
+        assertTrue(askedFourHours.reply.contains("6:00 PM"))
+
+        assertTrue(pipeline.process("I will be back in 4 hours").intent is LokaIntent.Unknown)
 
         val threeWeeksAgo = pipeline.process("3 weeks ago").intent as LokaIntent.DirectAnswer
         assertTrue(threeWeeksAgo.reply.contains("November 6, 2026"))

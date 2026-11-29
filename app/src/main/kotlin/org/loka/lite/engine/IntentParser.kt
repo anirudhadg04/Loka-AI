@@ -33,6 +33,12 @@ class IntentParser(
     private val noteCueRegex = Regex(
         """(?i)\b(note|notes|write\s+down|jot\s+down|remember|likho|likh\s+lo|likhna|yaad\s+rakh(?:na)?|baredko|bardko|nenapittuko)\b|(?<!\p{L})(?:लिखो|लिख\s+लो|याद\s+रखना|नोट|ಬರೆದುಕೊ|ನೆನಪಿಟ್ಟುಕೊ|ನೋಟ್)(?!\p{L})"""
     )
+    private val mapSearchCueRegex = Regex(
+        """(?i)\b(?:near me|nearby|nearest|closest|fun places?|places to go|places to visit|places? (?:for|to|near|in|around)|activities? (?:for|to|near|in|around)|things to do|family[- ]friendly|kid[- ]friendly|attractions? (?:for|to|near|in|around)|hospitals?|clinics?|doctors?|pediatricians?|paediatricians?|pharmacies?|parks?|playgrounds?|restaurants?|cafes?|museums?|zoos?|around me)\b"""
+    )
+    private val mapSearchLeadRegex = Regex(
+        """(?is)^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:(?:i\s+want\s+to\s+)?(?:find|show|locate|search for|recommend|suggest|visit|go to)|(?:i\s+)?need|looking for|where\s+(?:is|are|can i find)|what(?:'s|\s+are)\s+|(?:the\s+)?(?:nearest|closest|nearby)|fun\s+places?|places\s+to\s+(?:go|visit)|things\s+to\s+do)\b"""
+    )
     private val deleteCueRegex = Regex(
         """(?i)\b(delete|remove|erase|clear|hatao|hata\s+do|mita\s+do|tegedu\s+haaku|delete\s+maadu)\b"""
     )
@@ -103,6 +109,7 @@ class IntentParser(
         val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
         if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
                 appSearch.appQuery.contains("play store", ignoreCase = true))) return listOf(appSearch)
+        parseLocalMapsRequest(trimmed)?.let { return listOf(it) }
         parseUiAutomate(trimmed, languageMix)?.let { return listOf(it) }
         appSearch?.let { return listOf(it) }
 
@@ -129,6 +136,7 @@ class IntentParser(
         val appSearch = if (!isMultiStepInAppWorkflow(trimmed)) parseAppSearch(trimmed) else null
         if (appSearch != null && (Regex("(?i)\\bsearch\\b").containsMatchIn(trimmed) ||
                 appSearch.appQuery.contains("play store", ignoreCase = true))) return appSearch
+        parseLocalMapsRequest(trimmed)?.let { return it }
         parseUiAutomate(trimmed, languageMix)?.let { return it }
         appSearch?.let { return it }
 
@@ -216,9 +224,19 @@ class IntentParser(
             } else {
                 rawApp
             }
+
             return LokaIntent.SearchInApp(appQuery = canonicalApp, query = query)
         }
         return null
+    }
+
+    private fun parseLocalMapsRequest(text: String): LokaIntent.OpenMaps? {
+        val query = text.trim().trimEnd('.', '!', '?')
+        if (query.isEmpty() || query.length > 180 ||
+            !mapSearchLeadRegex.containsMatchIn(query) ||
+            !mapSearchCueRegex.containsMatchIn(query)
+        ) return null
+        return LokaIntent.OpenMaps(query)
     }
 
     private fun isMultiStepInAppWorkflow(text: String): Boolean =
@@ -316,6 +334,7 @@ class IntentParser(
         reminderCueRegex.containsMatchIn(text) ||
             noteCueRegex.containsMatchIn(text) ||
             openAppCueRegex.containsMatchIn(text) ||
+            mapSearchCueRegex.containsMatchIn(text) ||
             newsCueRegex.containsMatchIn(text) ||
             (whatsAppCueRegex.containsMatchIn(text) && whatsAppActionRegex.containsMatchIn(text))
 
