@@ -50,10 +50,11 @@ class SarvamNluClient(
         require(userMessage.isNotBlank()) { "Message is empty" }
         val preferred = AssistantLanguage.fromCode(preferredLanguageCode())
         val languageNote = if (preferred != null) {
-            "Reply strictly in ${preferred.displayName} using its native script (keep English technical words in English). " +
-                if (preferred != AssistantLanguage.HINDI) "NEVER use Hindi or Devanagari unless the user explicitly writes or asks in Hindi." else ""
+            "For a single-language message, reply in ${preferred.displayName} using its native script. " +
+                "If the user deliberately code-mixes languages, mirror that mix and script. " +
+                "Preserve names, quoted text, and user-provided message content."
         } else {
-            "Mirror the user's exact language and script naturally; NEVER switch to Hindi if the user wrote in English or another language."
+            "Mirror the user's language and script naturally. If the user deliberately code-mixes languages, mirror that mix."
         }
         val messages = JSONArray().put(
             JSONObject()
@@ -90,11 +91,9 @@ class SarvamNluClient(
     private fun systemPrompt(localDateTime: String): String {
         val preferredLanguage = AssistantLanguage.fromCode(preferredLanguageCode())
         val languageInstruction = preferredLanguage?.let {
-            val strictNoHindi = if (it != AssistantLanguage.HINDI) {
-                " Never use Hindi or Devanagari unless the transcript is actually in Hindi/Hinglish."
-            } else ""
-            "Write the reply strictly in ${it.displayName} using its native script.$strictNoHindi Keep intent extraction faithful to the transcript."
-        } ?: "Mirror the user's language mix and romanized/script style in reply. Never reply in Hindi when the transcript is English or Kannada."
+            "For a single-language transcript, write the reply strictly in ${it.displayName} using its native script. " +
+                "If the user deliberately code-mixes languages, mirror that mix and script. Preserve intent and user-provided content."
+        } ?: "Mirror the user's language and script. If the user deliberately code-mixes languages, mirror that mix."
         return """
         You are LOKA's voice-command intent parser and concise multilingual voice assistant.
         $IDENTITY_GUIDANCE
@@ -102,7 +101,7 @@ class SarvamNluClient(
         Use only the single transcript in the next message and this current local date-time: $localDateTime.
         Do not assume or request saved notes, reminders, contacts, conversation history, or other device data.
         Return exactly one JSON object with fields language_mix, intents, and reply.
-        language_mix must be ENGLISH, HINGLISH, or KANNADA_ENGLISH.
+        language_mix must be ENGLISH, HINGLISH, or KANNADA_ENGLISH as the closest available style classification.
         User-facing reply language policy: $languageInstruction
         intents must be a non-empty JSON array of objects, one per requested task in order. Each item must have intent and slots.
         intent must be CREATE_REMINDER, SAVE_NOTE, DELETE_NOTE, DELETE_REMINDER, OPEN_APP, WHATSAPP_MESSAGE, GET_NEWS,

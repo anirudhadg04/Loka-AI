@@ -14,7 +14,6 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -106,7 +105,7 @@ class MainActivity : Activity() {
 
     private var recordingState = RecordingState.READY
     private var activeTab = WorkspaceTab.ACTIONS
-    private var isOnline = true
+    @Volatile private var isOnline = true
     private var isChatSending = false
     private val chatThreads = mutableListOf<ChatThread>()
     private var activeChatId: String = ""
@@ -129,7 +128,8 @@ class MainActivity : Activity() {
             } else {
                 emptyList()
             }
-        }
+        },
+        assistantLanguageProvider = { selectedAssistantLanguage }
     )
     private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
     private val selectedAssistantLanguage: AssistantLanguage
@@ -157,7 +157,8 @@ class MainActivity : Activity() {
     private lateinit var voiceResponder: VoiceResponder
     private lateinit var statusText: TextView
     private lateinit var statusDot: View
-    private lateinit var languagePreferenceButton: TextView
+    private lateinit var brandTitle: TextView
+    private lateinit var greetingText: TextView
     private lateinit var actionsTabButton: TextView
     private lateinit var chatTabButton: TextView
     private lateinit var actionsPane: ScrollView
@@ -219,9 +220,14 @@ class MainActivity : Activity() {
     private data class ActionResult(val response: String, val succeeded: Boolean)
 
     private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = updateConnectivity()
-        override fun onLost(network: Network) = updateConnectivity()
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = updateConnectivity()
+        override fun onAvailable(network: Network) = updateConnectivity(hasInternetConnection(network))
+        override fun onLost(network: Network) = updateConnectivity(hasInternetConnection())
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            updateConnectivity(
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            )
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -286,8 +292,7 @@ class MainActivity : Activity() {
 
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         isOnline = hasInternetConnection()
-        val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-        connectivityManager.registerNetworkCallback(request, connectivityCallback)
+        connectivityManager.registerDefaultNetworkCallback(connectivityCallback)
         renderState()
         switchTab(WorkspaceTab.ACTIONS)
         if (BuildConfig.DEBUG) {
@@ -333,34 +338,34 @@ class MainActivity : Activity() {
             insets
         }
 
-        // Airy top bar: clean wordmark + glass language pill
+        // Airy top bar: the wordmark opens language selection, with a localized greeting below.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(14))
         }
-        val brandTitle = TextView(this).apply {
+        val brandBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brandTitle = TextView(this).apply {
             text = "LOKA"
             textSize = 22f
             letterSpacing = 0.08f
             setTextColor(getColor(R.color.loka_navy))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }
-        topBar.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        languagePreferenceButton = TextView(this).apply {
-            textSize = 18f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(getColor(R.color.loka_navy))
-            gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            background = getDrawable(R.drawable.loka_pill_button)
             isClickable = true
             isFocusable = true
+            contentDescription = "LOKA. Choose assistant language."
             setOnClickListener { showLanguagePicker() }
         }
-        topBar.addView(languagePreferenceButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        brandBlock.addView(brandTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        greetingText = TextView(this).apply {
+            textSize = 13f
+            setTextColor(getColor(R.color.loka_muted))
+        }
+        brandBlock.addView(greetingText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        topBar.addView(brandBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         updateLanguagePreferenceLabel()
         root.addView(topBar, matchWidthWrap())
 
@@ -741,10 +746,10 @@ class MainActivity : Activity() {
     private fun uiCopy(): UiCopy = UiStrings.forLanguage(selectedAssistantLanguage)
 
     private fun updateLanguagePreferenceLabel() {
-        if (!::languagePreferenceButton.isInitialized) return
+        if (!::brandTitle.isInitialized || !::greetingText.isInitialized) return
         val language = selectedAssistantLanguage
-        languagePreferenceButton.text = "Namaskara!"
-        languagePreferenceButton.contentDescription = "Namaskara! Choose assistant language. Current selection: ${language.displayName}."
+        greetingText.text = uiCopy().greeting
+        brandTitle.contentDescription = "LOKA. Choose assistant language. Current selection: ${language.displayName}."
         applyLocalizedUi()
     }
 
@@ -851,7 +856,13 @@ class MainActivity : Activity() {
             }
             NOTIFICATION_PERMISSION_REQUEST -> onActionPermissionResult(
                 granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
-                deniedMessage = { ResponseFormatter.notificationPermissionRequired(it) }
+                deniedMessage = { mix ->
+                    ResponseFormatter.notificationPermissionRequired(
+                        mix,
+                        selectedAssistantLanguage,
+                        isDeliberatelyMixed(pendingActionSequence)
+                    )
+                }
             )
             CONTACTS_PERMISSION_REQUEST -> onContactsPermissionResult(
                 granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -900,7 +911,11 @@ class MainActivity : Activity() {
                 clarificationSession.clear()
                 val replyMix = resolveReplyMix(transcript, sttLanguageCode, activeClarification.languageMix)
                 val replyLangCode = sttLanguageCode ?: activeClarification.sttLanguageCode
-                val cancelledMsg = ResponseFormatter.clarificationCancelled(replyMix)
+                val cancelledMsg = ResponseFormatter.clarificationCancelled(
+                    replyMix,
+                    selectedAssistantLanguage,
+                    LanguageMixDetector.isDeliberatelyMixed(transcript)
+                )
                 transcriptText.text = transcript
                 intentSummaryText.text = "${replyMix.displayName} · Cancelled"
                 responseText.text = cancelledMsg
@@ -929,10 +944,9 @@ class MainActivity : Activity() {
         newsResultsLayout.visibility = View.GONE
         recordingState = RecordingState.PROCESSING
         renderState()
-        val onlineAtRequest = isOnline
         nluExecutor.execute {
             deviceCapabilityManager.refreshProfile()
-            val result = nluRouter.process(effectiveTranscript, effectiveLangCode, isOnline = onlineAtRequest)
+            val result = nluRouter.process(effectiveTranscript, effectiveLangCode, isOnline = isOnline)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 recordingState = RecordingState.READY
@@ -967,7 +981,11 @@ class MainActivity : Activity() {
             val action = sequence.actions[sequence.nextActionIndex]
             if (action is LokaIntent.GetNews) {
                 if (!isOnline) {
-                    sequence.responses += ResponseFormatter.newsOffline(sequence.utterance.languageMix)
+                    sequence.responses += ResponseFormatter.newsOffline(
+                        sequence.utterance.languageMix,
+                        selectedAssistantLanguage,
+                        LanguageMixDetector.isDeliberatelyMixed(sequence.utterance.originalText)
+                    )
                     sequence.allActionsSucceeded = false
                     sequence.nextActionIndex++
                     continue
@@ -988,7 +1006,11 @@ class MainActivity : Activity() {
                         return
                     }
                     if (!(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()) {
-                        sequence.responses += ResponseFormatter.notificationPermissionRequired(sequence.utterance.languageMix)
+                        sequence.responses += ResponseFormatter.notificationPermissionRequired(
+                            sequence.utterance.languageMix,
+                            selectedAssistantLanguage,
+                            isDeliberatelyMixed(sequence)
+                        )
                         sequence.allActionsSucceeded = false
                         sequence.nextActionIndex++
                         continue
@@ -1003,7 +1025,12 @@ class MainActivity : Activity() {
                 is LokaIntent.DeleteNote,
                 is LokaIntent.DeleteReminder -> {
                     awaitingDeleteConfirmation = true
-                    val prompt = ResponseFormatter.confirmDeletePrompt(action, sequence.utterance.languageMix)
+                    val prompt = actionResponseFormatter.format(
+                        action,
+                        sequence.utterance.languageMix,
+                        selectedAssistantLanguage,
+                        isDeliberatelyMixed(sequence)
+                    )
                     val combined = (sequence.responses + prompt).joinToString(" ")
                     responseText.text = combined
                     voiceResponder.speak(
@@ -1032,7 +1059,12 @@ class MainActivity : Activity() {
         }
         val newsQuery = sequence.actions.filterIsInstance<LokaIntent.GetNews>().firstOrNull()?.query
         responseText.text = if (newsQuery != null && newsResultsLayout.visibility == View.VISIBLE) {
-            "Latest headlines for $newsQuery:"
+            ResponseFormatter.newsHeader(
+                newsQuery,
+                sequence.utterance.languageMix,
+                selectedAssistantLanguage,
+                isDeliberatelyMixed(sequence)
+            )
         } else {
             spokenResponse
         }
@@ -1101,7 +1133,12 @@ class MainActivity : Activity() {
         } else {
             val launched = localActionExecutor.launchApp(this, action.appQuery)
             if (launched == null) {
-                sequence.responses += ResponseFormatter.appNotFound(action.appQuery, sequence.utterance.languageMix)
+                sequence.responses += ResponseFormatter.appNotFound(
+                    action.appQuery,
+                    sequence.utterance.languageMix,
+                    selectedAssistantLanguage,
+                    isDeliberatelyMixed(sequence)
+                )
                 sequence.allActionsSucceeded = false
                 sequence.nextActionIndex++
                 runNextAction()
@@ -1502,13 +1539,19 @@ class MainActivity : Activity() {
     }
 
     private fun fetchNews(sequence: ActionSequence, action: LokaIntent.GetNews) {
-        responseText.text = "Fetching live headlines…"
+        responseText.text = actionResponseFormatter.format(
+            action,
+            sequence.utterance.languageMix,
+            selectedAssistantLanguage,
+            isDeliberatelyMixed(sequence)
+        )
         newsResultsLayout.removeAllViews()
         newsResultsLayout.visibility = View.GONE
         recordingState = RecordingState.PROCESSING
         renderState()
+        val newsLanguageCode = selectedAssistantLanguage.code
         newsExecutor.execute {
-            val result = restrictedNewsGateway.fetch(action.query)
+            val result = restrictedNewsGateway.fetch(action.query, newsLanguageCode)
             runOnUiThread {
                 if (isFinishing || isDestroyed || pendingActionSequence !== sequence) return@runOnUiThread
                 recordingState = RecordingState.READY
@@ -1521,7 +1564,9 @@ class MainActivity : Activity() {
                         sequence.responses += ResponseFormatter.newsSummary(
                             result.query,
                             result.items,
-                            sequence.utterance.languageMix
+                            sequence.utterance.languageMix,
+                            selectedAssistantLanguage,
+                            LanguageMixDetector.isDeliberatelyMixed(sequence.utterance.originalText)
                         )
                     }
                     is NewsFetchResult.Failure -> {
@@ -1531,7 +1576,19 @@ class MainActivity : Activity() {
                         } else {
                             "Query sent: ${result.query}\nURL sent: ${result.requestUrl}\nResult: ${result.reason.name.lowercase(Locale.ROOT)}"
                         }
-                        sequence.responses += ResponseFormatter.newsUnavailable(sequence.utterance.languageMix)
+                        sequence.responses += if (!isOnline || result.reason == NewsFetchResult.Reason.NETWORK) {
+                            ResponseFormatter.newsOffline(
+                                sequence.utterance.languageMix,
+                                selectedAssistantLanguage,
+                                LanguageMixDetector.isDeliberatelyMixed(sequence.utterance.originalText)
+                            )
+                        } else {
+                            ResponseFormatter.newsUnavailable(
+                                sequence.utterance.languageMix,
+                                selectedAssistantLanguage,
+                                LanguageMixDetector.isDeliberatelyMixed(sequence.utterance.originalText)
+                            )
+                        }
                         sequence.allActionsSucceeded = false
                     }
                 }
@@ -1751,7 +1808,13 @@ class MainActivity : Activity() {
 
     private fun executeLocalAction(action: LokaIntent, languageMix: org.loka.lite.engine.LanguageMix): ActionResult = try {
         val rawTranscript = pendingActionSequence?.utterance?.originalText
-        val formatted = actionResponseFormatter.format(action, languageMix)
+        val isMixed = rawTranscript?.let(LanguageMixDetector::isDeliberatelyMixed) == true
+        val formatted = actionResponseFormatter.format(
+            action,
+            languageMix,
+            selectedAssistantLanguage,
+            isMixed
+        )
         when (action) {
             is LokaIntent.DirectAnswer -> ActionResult(action.reply, true)
             is LokaIntent.UiAutomate,
@@ -1768,17 +1831,17 @@ class MainActivity : Activity() {
                 )
                 val uiMessage = when (execResult.status) {
                     ExecutionOutcomeStatus.UNSUPPORTED -> when (action) {
-                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix)
-                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix)
+                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
+                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnsupported(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
                         else -> execResult.message
                     }
                     ExecutionOutcomeStatus.FAILED -> when (action) {
-                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix)
-                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnavailable(action.appQuery, languageMix)
-                        else -> ResponseFormatter.localActionFailed(languageMix)
+                        is LokaIntent.OpenApp -> ResponseFormatter.appNotFound(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
+                        is LokaIntent.SearchInApp -> ResponseFormatter.appSearchUnavailable(action.appQuery, languageMix, selectedAssistantLanguage, isMixed)
+                        else -> ResponseFormatter.localActionFailed(languageMix, selectedAssistantLanguage, isMixed)
                     }
                     ExecutionOutcomeStatus.PARTIAL_SUCCESS -> when (action) {
-                        is LokaIntent.SendWhatsAppMessage -> ResponseFormatter.messageShareFallback(action.contactQuery, languageMix)
+                        is LokaIntent.SendWhatsAppMessage -> ResponseFormatter.messageShareFallback(action.contactQuery, languageMix, selectedAssistantLanguage, isMixed)
                         else -> execResult.message
                     }
                     ExecutionOutcomeStatus.NEEDS_USER_ACTION -> when (action) {
@@ -1793,7 +1856,7 @@ class MainActivity : Activity() {
             }
         }
     } catch (_: Exception) {
-        ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
+        ActionResult(ResponseFormatter.localActionFailed(languageMix, selectedAssistantLanguage, isDeliberatelyMixed(pendingActionSequence)), false)
     }
 
     private fun executeWhatsAppMessage(
@@ -1802,8 +1865,14 @@ class MainActivity : Activity() {
         canReadContacts: Boolean
     ): ActionResult = when (localActionExecutor.openWhatsAppPrefill(this, action.contactQuery, action.message, canReadContacts)) {
         WhatsAppOpenResult.PREFILLED_IN_WHATSAPP -> ActionResult(actionResponseFormatter.format(action, languageMix), true)
-        WhatsAppOpenResult.SHARE_SHEET -> ActionResult(ResponseFormatter.messageShareFallback(action.contactQuery, languageMix), false)
-        WhatsAppOpenResult.UNAVAILABLE -> ActionResult(ResponseFormatter.localActionFailed(languageMix), false)
+        WhatsAppOpenResult.SHARE_SHEET -> ActionResult(
+            ResponseFormatter.messageShareFallback(action.contactQuery, languageMix, selectedAssistantLanguage, isDeliberatelyMixed(pendingActionSequence)),
+            false
+        )
+        WhatsAppOpenResult.UNAVAILABLE -> ActionResult(
+            ResponseFormatter.localActionFailed(languageMix, selectedAssistantLanguage, isDeliberatelyMixed(pendingActionSequence)),
+            false
+        )
     }
 
     private fun handleDeleteConfirmationReply(transcript: String, sttLanguageCode: String? = null) {
@@ -1840,7 +1909,7 @@ class MainActivity : Activity() {
             }
             isNo -> {
                 awaitingDeleteConfirmation = false
-                sequence.responses += ResponseFormatter.deleteCancelled(mix)
+                sequence.responses += ResponseFormatter.deleteCancelled(mix, selectedAssistantLanguage, isDeliberatelyMixed(sequence))
                 sequence.allActionsSucceeded = false
                 sequence.nextActionIndex++
                 pendingActionSequence = sequence.copy(
@@ -1850,7 +1919,12 @@ class MainActivity : Activity() {
                 runNextAction()
             }
             else -> {
-                val rePrompt = ResponseFormatter.confirmDeletePrompt(action ?: LokaIntent.Unknown(""), mix)
+                val rePrompt = actionResponseFormatter.format(
+                    action ?: LokaIntent.Unknown(""),
+                    mix,
+                    selectedAssistantLanguage,
+                    isDeliberatelyMixed(sequence)
+                )
                 responseText.text = rePrompt
                 voiceResponder.speak(
                     rePrompt,
@@ -2044,8 +2118,8 @@ class MainActivity : Activity() {
         val copy = uiCopy()
         val (label, listening) = when (recordingState) {
             RecordingState.READY -> (if (isOnline) copy.ready else copy.offlineReady) to false
-            RecordingState.LISTENING -> copy.listening to true
-            RecordingState.PROCESSING -> copy.working to false
+            RecordingState.LISTENING -> (if (isOnline) copy.listening else "${copy.listening} · ${copy.offlineReady}") to true
+            RecordingState.PROCESSING -> (if (isOnline) copy.working else "${copy.offlineReady} · ${copy.working}") to false
         }
         statusText.text = label
         statusDot.background = ovalDrawable(
@@ -2266,7 +2340,8 @@ class MainActivity : Activity() {
         val message = (overrideMessage ?: chatInputEdit.text.toString()).trim()
         if (message.isEmpty()) return
         if (!isOnline || sarvamClient == null) {
-            val offlineMsg = "Chat memory requires an internet connection and Sarvam API key."
+            val offlineMsg = org.loka.lite.speech.AssistantReplyStrings
+                .forLanguage(selectedAssistantLanguage).chatOffline
             Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
             if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
             return
@@ -2285,9 +2360,8 @@ class MainActivity : Activity() {
         nluExecutor.execute {
             val reply = try {
                 val rawReply = sarvamClient.chat(priorHistory, message, OffsetDateTime.now().toString())
-                val userAskedHindi = LanguageMixDetector.detect(message) == LanguageMix.HINGLISH ||
-                    Regex("[\u0900-\u097F]").containsMatchIn(message)
-                val unexpectedDevanagari = !userAskedHindi &&
+                val userDeliberatelyMixed = LanguageMixDetector.isDeliberatelyMixed(message)
+                val unexpectedDevanagari = !userDeliberatelyMixed &&
                     selectedAssistantLanguage != AssistantLanguage.HINDI &&
                     Regex("[\u0900-\u097F]").containsMatchIn(rawReply)
                 if (unexpectedDevanagari) {
@@ -2300,7 +2374,8 @@ class MainActivity : Activity() {
                     rawReply
                 }
             } catch (_: Exception) {
-                "Sorry, I couldn’t reach the chat service right now."
+                org.loka.lite.speech.AssistantReplyStrings
+                    .forLanguage(selectedAssistantLanguage).chatUnavailable
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -2433,16 +2508,19 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun updateConnectivity() {
+    private fun updateConnectivity(online: Boolean? = null) {
         runOnUiThread {
-            isOnline = hasInternetConnection()
-            if (recordingState == RecordingState.READY) renderState()
+            isOnline = online ?: hasInternetConnection()
+            renderState()
         }
     }
 
-    private fun hasInternetConnection(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+    private fun isDeliberatelyMixed(sequence: ActionSequence?): Boolean =
+        sequence?.utterance?.originalText?.let(LanguageMixDetector::isDeliberatelyMixed) == true
+
+    private fun hasInternetConnection(network: Network? = connectivityManager.activeNetwork): Boolean {
+        val activeNetwork = network ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }

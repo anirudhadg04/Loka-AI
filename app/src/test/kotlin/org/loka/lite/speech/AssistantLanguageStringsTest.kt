@@ -1,0 +1,21 @@
+package org.loka.lite.speech
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AssistantLanguageStringsTest {
+    @Test
+    fun greetingUsesTheSelectedLanguageScript() {
+        assertEquals("Namaskara!", UiStrings.forLanguage(AssistantLanguage.ENGLISH).greeting)
+        assertEquals("नमस्कार!", UiStrings.forLanguage(AssistantLanguage.HINDI).greeting)
+        assertEquals("নমস্কার!", UiStrings.forLanguage(AssistantLanguage.BENGALI).greeting)
+        assertEquals("નમસ્કાર!", UiStrings.forLanguage(AssistantLanguage.GUJARATI).greeting)
+        assertEquals("ನಮಸ್ಕಾರ!", UiStrings.forLanguage(AssistantLanguage.KANNADA).greeting)
+        assertEquals("നമസ്കാരം!", UiStrings.forLanguage(AssistantLanguage.MALAYALAM).greeting)
+        assertEquals("नमस्कार!", UiStrings.forLanguage(AssistantLanguage.MARATHI).greeting)
+        assertEquals("ନମସ୍କାର!", UiStrings.forLanguage(AssistantLanguage.ODIA).greeting)
+        assertEquals("ਸਤ ਸ੍ਰੀ ਅਕਾਲ!", UiStrings.forLanguage(AssistantLanguage.PUNJABI).greeting)
+        assertEquals("வணக்கம்!", UiStrings.forLanguage(AssistantLanguage.TAMIL).greeting)
+        assertEquals("నమస్కారం!", UiStrings.forLanguage(AssistantLanguage.TELUGU).greeting)
+    }
+}

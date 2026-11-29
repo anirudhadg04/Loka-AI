@@ -1,6 +1,7 @@
 package org.loka.lite.speech
 
 data class UiCopy(
+    val greeting: String,
     val actionsTab: String,
     val chatTab: String,
     val ready: String,
@@ -25,6 +26,7 @@ data class UiCopy(
 object UiStrings {
     fun forLanguage(language: AssistantLanguage): UiCopy = when (language) {
         AssistantLanguage.ENGLISH -> UiCopy(
+            greeting = "Namaskara!",
             actionsTab = "Actions",
             chatTab = "Chat",
             ready = "Ready",
@@ -46,6 +48,7 @@ object UiStrings {
             close = "Close"
         )
         AssistantLanguage.HINDI -> UiCopy(
+            greeting = "नमस्कार!",
             actionsTab = "क्रियाएँ",
             chatTab = "चैट",
             ready = "तैयार",
@@ -67,6 +70,7 @@ object UiStrings {
             close = "बंद करें"
         )
         AssistantLanguage.KANNADA -> UiCopy(
+            greeting = "ನಮಸ್ಕಾರ!",
             actionsTab = "ಕ್ರಿಯೆಗಳು",
             chatTab = "ಚಾಟ್",
             ready = "ಸಿದ್ಧ",
@@ -88,6 +92,7 @@ object UiStrings {
             close = "ಮುಚ್ಚಿ"
         )
         AssistantLanguage.TAMIL -> UiCopy(
+            greeting = "வணக்கம்!",
             actionsTab = "செயல்கள்",
             chatTab = "அரட்டை",
             ready = "தயார்",
@@ -109,6 +114,7 @@ object UiStrings {
             close = "மூடு"
         )
         AssistantLanguage.TELUGU -> UiCopy(
+            greeting = "నమస్కారం!",
             actionsTab = "చర్యలు",
             chatTab = "చాట్",
             ready = "సిద్ధం",
@@ -130,6 +136,7 @@ object UiStrings {
             close = "మూసివేయండి"
         )
         AssistantLanguage.MALAYALAM -> UiCopy(
+            greeting = "നമസ്കാരം!",
             actionsTab = "പ്രവർത്തനങ്ങൾ",
             chatTab = "ചാറ്റ്",
             ready = "തയ്യാർ",
@@ -151,6 +158,7 @@ object UiStrings {
             close = "അടയ്ക്കുക"
         )
         AssistantLanguage.MARATHI -> UiCopy(
+            greeting = "नमस्कार!",
             actionsTab = "क्रिया",
             chatTab = "चॅट",
             ready = "तयार",
@@ -172,6 +180,7 @@ object UiStrings {
             close = "बंद करा"
         )
         AssistantLanguage.BENGALI -> UiCopy(
+            greeting = "নমস্কার!",
             actionsTab = "কাজ",
             chatTab = "চ্যাট",
             ready = "প্রস্তুত",
@@ -193,6 +202,7 @@ object UiStrings {
             close = "বন্ধ করুন"
         )
         AssistantLanguage.GUJARATI -> UiCopy(
+            greeting = "નમસ્કાર!",
             actionsTab = "ક્રિયાઓ",
             chatTab = "ચેટ",
             ready = "તૈયાર",
@@ -214,6 +224,7 @@ object UiStrings {
             close = "બંધ કરો"
         )
         AssistantLanguage.PUNJABI -> UiCopy(
+            greeting = "ਸਤ ਸ੍ਰੀ ਅਕਾਲ!",
             actionsTab = "ਕਾਰਵਾਈਆਂ",
             chatTab = "ਚੈਟ",
             ready = "ਤਿਆਰ",
@@ -235,6 +246,7 @@ object UiStrings {
             close = "ਬੰਦ ਕਰੋ"
         )
         AssistantLanguage.ODIA -> UiCopy(
+            greeting = "ନମସ୍କାର!",
             actionsTab = "କାର୍ଯ୍ୟ",
             chatTab = "ଚାଟ୍",
             ready = "ପ୍ରସ୍ତୁତ",

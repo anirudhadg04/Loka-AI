@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.loka.lite.engine.LanguageMix
 import org.loka.lite.engine.ResponseFormatter
+import org.loka.lite.speech.AssistantLanguage
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -29,6 +30,20 @@ class RestrictedNewsGatewayTest {
         assertEquals("IN", parameters["gl"])
         assertEquals("IN:en", parameters["ceid"])
         assertEquals(4, parameters.size)
+    }
+
+    @Test
+    fun requestUrlUsesSelectedAssistantLanguageEdition() {
+        val uri = URI(RestrictedNewsGateway.buildRequestUrl("Kolkata", "bn-IN"))
+        val parameters = uri.rawQuery.split('&').associate { pair ->
+            val parts = pair.split('=', limit = 2)
+            URLDecoder.decode(parts[0], StandardCharsets.UTF_8.name()) to
+                URLDecoder.decode(parts.getOrElse(1) { "" }, StandardCharsets.UTF_8.name())
+        }
+
+        assertEquals("bn-IN", parameters["hl"])
+        assertEquals("IN:bn", parameters["ceid"])
+        assertEquals("IN", parameters["gl"])
     }
 
     @Test
@@ -82,6 +97,23 @@ class RestrictedNewsGatewayTest {
         assertFalse(spokenNewsText.contains("<script", ignoreCase = true))
         assertFalse(spokenNewsText.contains("open WhatsApp automatically", ignoreCase = true))
         assertFalse(spokenNewsText.contains("Opening WhatsApp.", ignoreCase = true))
+    }
+
+    @Test
+    fun newsWrapperUsesSelectedLanguageAndKeepsPublisherTextUntranslated() {
+        val item = NewsItem(title = "Publisher headline", summary = "Publisher summary")
+
+        val response = ResponseFormatter.newsSummary(
+            "Kolkata",
+            listOf(item),
+            LanguageMix.ENGLISH,
+            AssistantLanguage.BENGALI,
+            mirrorMixedLanguage = false
+        )
+
+        assertTrue(response.startsWith("Kolkata-এর সর্বশেষ শিরোনাম:"))
+        assertTrue(response.contains("Publisher headline"))
+        assertTrue(response.contains("Publisher summary"))
     }
 
     @Test

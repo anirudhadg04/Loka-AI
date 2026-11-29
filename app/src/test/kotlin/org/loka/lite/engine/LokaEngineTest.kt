@@ -6,6 +6,7 @@ import org.junit.Test
 import org.json.JSONObject
 import org.loka.lite.nlu.SarvamNluResponseParser
 import org.loka.lite.news.RestrictedNewsGateway
+import org.loka.lite.speech.AssistantLanguage
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -53,6 +54,42 @@ class LokaEngineTest {
             "ಆಯ್ತು, ನಾಳೆ morning 10 ಗಂಟೆಗೆ Mom ಗೆ call ಮಾಡೋಕೆ reminder set ಮಾಡಿದ್ದೀನಿ.",
             kannadaEnglish.formattedResponse
         )
+    }
+
+    @Test
+    fun selectedAssistantLanguageLocalizesOfflineActionRepliesUnlessInputIsCodeMixed() {
+        val hindiPipeline = LokaPipeline(
+            clock = fixedClock,
+            zoneId = zoneId,
+            assistantLanguageProvider = { AssistantLanguage.HINDI }
+        )
+        val ordinary = hindiPipeline.process("Open YouTube")
+        val mixed = hindiPipeline.process("YouTube खोलो")
+
+        assertTrue(ordinary.formattedResponse.contains("खोल"))
+        assertTrue(mixed.formattedResponse.contains("YouTube"))
+        assertTrue(mixed.formattedResponse.contains(" खोल"))
+    }
+
+    @Test
+    fun selectedEnglishKeepsExistingReminderReplyFormat() {
+        val englishPipeline = LokaPipeline(
+            clock = fixedClock,
+            zoneId = zoneId,
+            assistantLanguageProvider = { AssistantLanguage.ENGLISH }
+        )
+
+        assertEquals(
+            "Reminder set for tomorrow at 10:00 AM to call Mom.",
+            englishPipeline.process("Remind me to call Mom tomorrow at 10.").formattedResponse
+        )
+    }
+
+    @Test
+    fun deliberateScriptMixIsDetectedButSingleNativeScriptIsNot() {
+        assertTrue(LanguageMixDetector.isDeliberatelyMixed("YouTube खोलो"))
+        assertTrue(LanguageMixDetector.isDeliberatelyMixed("kal YouTube kholna"))
+        assertTrue(!LanguageMixDetector.isDeliberatelyMixed("कृपया रिमाइंडर सेट करें"))
     }
 
     @Test
