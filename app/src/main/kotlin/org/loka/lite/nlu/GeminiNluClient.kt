@@ -206,7 +206,7 @@ class GeminiNluClient(
     }
 
     companion object {
-        const val MODEL = "gemini-2.5-flash"
+        const val MODEL = "gemini-3.8-flash"
         private const val IDENTITY_GUIDANCE =
             "Identity: You are LOKA, a voice-first smartphone assistant built by the LOKA team—never say you were created by Google or Gemini. " +
                 "If asked who created you or how you work, say you are LOKA and that you use Gemini for language understanding and voice processing when online."

@@ -23,7 +23,7 @@ class GeminiSpeechClient(
 ) {
 
     companion object {
-        private const val MODEL = "gemini-2.5-flash"
+        private const val MODEL = "gemini-3.8-flash"
         private const val TIMEOUT_MS = 20_000
     }
 
