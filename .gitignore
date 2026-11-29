@@ -7,5 +7,7 @@ local.properties
 *.iml
 .idea/gradle.xml
 .env
+.env.*
+!.env.example
 *.wav
 web/*.db
