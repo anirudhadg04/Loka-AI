@@ -150,11 +150,47 @@ class LokaDatabase(context: Context) : SQLiteOpenHelper(
         val normalizedQuery = normalizeForMatch(query)
         if (normalizedQuery.isEmpty()) return false
         if (normalizedTarget.contains(normalizedQuery)) return true
-        val queryTokens = normalizedQuery.split(" ").filter { it.isNotEmpty() }
+        val queryTokens = normalizedQuery.split(" ")
+            .filter { it.isNotEmpty() && it !in MATCH_FILLER_WORDS }
+            .distinct()
         val targetTokens = normalizedTarget.split(" ").filter { it.isNotEmpty() }.toSet()
-        return queryTokens.isNotEmpty() && queryTokens.all { q ->
-            targetTokens.any { t -> t.contains(q) }
+        if (queryTokens.isEmpty()) return false
+
+        // A deletion query is usually a description of a note, not a quote from it.
+        // Require a meaningful portion of the query to match, rather than every word.
+        val matchedCount = queryTokens.count { queryToken ->
+            targetTokens.any { targetToken -> tokensMatch(targetToken, queryToken) }
         }
+        val requiredMatches = if (queryTokens.size == 1) 1 else (queryTokens.size + 1) / 2
+        return matchedCount >= requiredMatches
+    }
+
+    private fun tokensMatch(target: String, query: String): Boolean {
+        if (target == query || target.startsWith(query) || query.startsWith(target)) return true
+        // Voice transcription and natural phrasing can differ by a small typo or inflection.
+        return minOf(target.length, query.length) >= 5 && editDistanceAtMostOne(target, query)
+    }
+
+    private fun editDistanceAtMostOne(first: String, second: String): Boolean {
+        if (kotlin.math.abs(first.length - second.length) > 1) return false
+        var left = 0
+        var right = 0
+        var edits = 0
+        while (left < first.length && right < second.length) {
+            if (first[left] == second[right]) {
+                left++
+                right++
+            } else {
+                if (++edits > 1) return false
+                when {
+                    first.length > second.length -> left++
+                    second.length > first.length -> right++
+                    else -> { left++; right++ }
+                }
+            }
+        }
+        if (left < first.length || right < second.length) edits++
+        return edits <= 1
     }
 
     private fun normalizeForMatch(text: String): String = text
@@ -180,5 +216,11 @@ class LokaDatabase(context: Context) : SQLiteOpenHelper(
         private const val COLUMN_TRIGGER_AT = "trigger_at_millis"
         private const val COLUMN_CREATED_AT = "created_at_millis"
         private const val COLUMN_DELIVERED = "delivered"
+
+        private val MATCH_FILLER_WORDS = setOf(
+            "a", "an", "and", "about", "for", "from", "i", "in", "is", "it", "me", "my",
+            "note", "notes", "of", "on", "please", "that", "the", "this", "to", "where", "with",
+            "written", "wrote"
+        )
     }
 }
