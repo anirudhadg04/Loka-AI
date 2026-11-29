@@ -84,6 +84,7 @@ class CapabilityResolver {
                 requiresConfirmation = false
             )
             is LokaIntent.DirectAnswer,
+            LokaIntent.OpenSnakeGame,
             is LokaIntent.Clarify,
             is LokaIntent.Unknown -> CapabilityResolution(
                 status = CapabilityResolutionStatus.RESOLVED,

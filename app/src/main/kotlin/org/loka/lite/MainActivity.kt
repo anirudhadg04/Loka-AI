@@ -59,11 +59,9 @@ import org.loka.lite.engine.ClarificationSession
 import org.loka.lite.engine.ConfirmationReply
 import org.loka.lite.engine.ConfirmationReplyParser
 import org.loka.lite.engine.DynamicNluRouter
-import org.loka.lite.engine.SnakeGameCommand
 import org.loka.lite.engine.LanguageMix
 import org.loka.lite.engine.LanguageMixDetector
 import org.loka.lite.engine.LokaIntent
-import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.MedicalSafetyAnalyzer
 import org.loka.lite.engine.MedicalSafetyLevel
 import org.loka.lite.engine.OfflineLanguageNormalizer
@@ -143,16 +141,6 @@ class MainActivity : Activity() {
     private lateinit var deviceCapabilityManager: DeviceCapabilityManager
     private lateinit var executionVerifier: ExecutionVerifier
     private lateinit var executionCoordinator: ExecutionCoordinator
-    private val pipeline = LokaPipeline(
-        installedAppNamesProvider = {
-            if (::deviceCapabilityManager.isInitialized) {
-                deviceCapabilityManager.currentProfile().installedAppNames()
-            } else {
-                emptyList()
-            }
-        },
-        assistantLanguageProvider = { selectedAssistantLanguage }
-    )
     private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
@@ -165,7 +153,6 @@ class MainActivity : Activity() {
         )
     }
     private val nluRouter = DynamicNluRouter(
-        localPipeline = pipeline,
         remoteClient = sarvamClient,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
         assistantLanguageProvider = { selectedAssistantLanguage }
@@ -1109,19 +1096,6 @@ class MainActivity : Activity() {
         }
         if (awaitingDeleteConfirmation && pendingActionSequence != null) {
             handleDeleteConfirmationReply(transcript, sttLanguageCode)
-            return
-        }
-        if (SnakeGameCommand.matches(transcript)) {
-            clarificationSession.clear()
-            pendingActionSequence = null
-            lastCompletedActionSequence = null
-            transcriptText.visibility = View.VISIBLE
-            transcriptText.text = "“$transcript”"
-            responseText.text = org.loka.lite.speech.SnakeGameStrings
-                .forLanguage(selectedAssistantLanguage).opened
-            recordingState = RecordingState.READY
-            renderState()
-            startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
             return
         }
         lastActionReplyText = ""
@@ -2261,6 +2235,10 @@ class MainActivity : Activity() {
         )
         when (action) {
             is LokaIntent.DirectAnswer -> ActionResult(action.reply, true)
+            LokaIntent.OpenSnakeGame -> {
+                startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
+                ActionResult(formatted, true)
+            }
             is LokaIntent.UiAutomate,
             is LokaIntent.GetNews,
             is LokaIntent.Clarify,
@@ -2556,6 +2534,7 @@ class MainActivity : Activity() {
         is LokaIntent.DeleteNote -> "Delete note"
         is LokaIntent.DeleteReminder -> "Delete reminder"
         is LokaIntent.OpenApp -> "Open ${intent.appQuery}"
+        LokaIntent.OpenSnakeGame -> "Open Snake game"
         is LokaIntent.SearchInApp -> "Search ${intent.appQuery}"
         is LokaIntent.UiAutomate -> "In-app · ${intent.instruction}"
         is LokaIntent.SendWhatsAppMessage -> "WhatsApp · ${intent.contactQuery}"
@@ -3024,25 +3003,6 @@ class MainActivity : Activity() {
         val message = (overrideMessage ?: chatInputEdit.text.toString()).trim()
         if (message.isEmpty()) return
         val thread = activeChat()
-        if (SnakeGameCommand.matches(message)) {
-            val reply = org.loka.lite.speech.SnakeGameStrings
-                .forLanguage(selectedAssistantLanguage).opened
-            chatInputEdit.setText("")
-            thread.messages += ChatEntry("user", message)
-            thread.messages += ChatEntry("assistant", reply)
-            saveChatHistory()
-            renderChatMessages()
-            if (fromVoice) {
-                voiceResponder.speak(
-                    reply,
-                    LanguageMixDetector.detect(message),
-                    isOnline = isOnline,
-                    sttLanguageCode = sttLanguageCode ?: selectedAssistantLanguage.code
-                )
-            }
-            startActivity(android.content.Intent(this, SnakeGameActivity::class.java))
-            return
-        }
         val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(
             message,
             selectedLanguage = selectedAssistantLanguage
@@ -3066,24 +3026,6 @@ class MainActivity : Activity() {
                     sttLanguageCode = selectedAssistantLanguage.code
                 )
             }
-            return
-        }
-        val localUtterance = nluRouter.process(
-            message,
-            sttLanguageCode ?: selectedAssistantLanguage.code,
-            isOnline = false
-        )
-        if (localUtterance.intents.any { it is LokaIntent.OpenMaps }) {
-            chatInputEdit.setText("")
-            thread.messages += ChatEntry("user", message)
-            thread.messages += ChatEntry("assistant", localUtterance.formattedResponse)
-            saveChatHistory()
-            renderChatMessages()
-            applyParsedUtterance(
-                localUtterance,
-                sttLanguageCode ?: selectedAssistantLanguage.code,
-                displayTranscript = message
-            )
             return
         }
         if (!isOnline || sarvamClient == null) {

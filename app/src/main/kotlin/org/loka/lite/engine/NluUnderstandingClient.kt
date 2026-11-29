@@ -5,14 +5,22 @@ fun interface NluUnderstandingClient {
     fun understand(transcript: String, localDateTime: String): ParsedUtterance
 }
 
-/** Keeps the deterministic parser available for offline use, compound commands, and API failures. */
+/** Uses the language model for intent classification and keeps local keyword rules for medical safety only. */
 class DynamicNluRouter(
-    private val localPipeline: LokaPipeline,
     private val remoteClient: NluUnderstandingClient?,
     private val allowHindiRepliesProvider: () -> Boolean = { true },
     private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
     private val assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null }
 ) {
+    @Suppress("UNUSED_PARAMETER")
+    constructor(
+        localPipeline: LokaPipeline,
+        remoteClient: NluUnderstandingClient?,
+        allowHindiRepliesProvider: () -> Boolean = { true },
+        now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
+        assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null }
+    ) : this(remoteClient, allowHindiRepliesProvider, now, assistantLanguageProvider)
+
     private val devanagariRegex = Regex("[\u0900-\u097F]")
     private val formatter = ResponseFormatter(
         clock = { now().toInstant().toEpochMilli() },
@@ -24,8 +32,7 @@ class DynamicNluRouter(
         sttLanguageCode: String? = null,
         isOnline: Boolean
     ): ParsedUtterance {
-        val localResult = localPipeline.process(transcript, sttLanguageCode)
-        if (SnakeGameCommand.matches(transcript)) return localResult
+        val localResult = languageContext(transcript, sttLanguageCode)
         val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(
             transcript,
             sttLanguageCode,
@@ -46,28 +53,49 @@ class DynamicNluRouter(
                 assistantReply = null
             )
         }
-        // Date/time answers are computed from the current device clock and timezone, not model guesses.
-        if (localResult.intents.any { it is LokaIntent.DirectAnswer }) {
-            return localResult
-        }
-        if (localResult.intents.any { it is LokaIntent.OpenMaps }) {
-            return localResult
-        }
         val client = remoteClient
-        if (!isOnline || client == null) return localResult
+        if (!isOnline || client == null) return understandingUnavailable(localResult)
 
         val remoteResult = runCatching {
             val currentTime = now()
             val localTime = currentTime.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
             client.understand(localResult.originalText, localTime)
                 .copy(originalText = localResult.originalText)
-        }.getOrElse { return localResult }
+        }.getOrElse { return understandingUnavailable(localResult) }
 
         val remoteWithLocalTime = preserveExplicitReminderTime(remoteResult, localResult.originalText)
-        val localHasReminder = localResult.intents.any { it is LokaIntent.CreateReminder }
-        val remoteHasReminder = remoteWithLocalTime.intents.any { it is LokaIntent.CreateReminder }
-        val resolved = if (localHasReminder && !remoteHasReminder) localResult else remoteWithLocalTime
-        return sanitizeLanguageConsistency(resolved, localResult)
+        return sanitizeLanguageConsistency(remoteWithLocalTime, localResult)
+    }
+
+    private fun understandingUnavailable(local: ParsedUtterance): ParsedUtterance {
+        val reply = org.loka.lite.speech.AssistantReplyStrings
+            .forLanguage(assistantLanguageProvider() ?: org.loka.lite.speech.AssistantLanguage.ENGLISH)
+            .chatUnavailable
+        val intent = LokaIntent.DirectAnswer(reply)
+        return local.copy(
+            intent = intent,
+            intents = listOf(intent),
+            formattedResponse = reply,
+            assistantReply = null
+        )
+    }
+
+    private fun languageContext(transcript: String, sttLanguageCode: String?): ParsedUtterance {
+        val cleaned = transcript.trim()
+        val detectedByText = LanguageMixDetector.detect(cleaned)
+        val languageMix = when {
+            detectedByText != LanguageMix.ENGLISH -> detectedByText
+            sttLanguageCode?.startsWith("kn", ignoreCase = true) == true -> LanguageMix.KANNADA_ENGLISH
+            sttLanguageCode?.startsWith("hi", ignoreCase = true) == true -> LanguageMix.HINGLISH
+            else -> LanguageMix.ENGLISH
+        }
+        return ParsedUtterance(
+            originalText = cleaned,
+            languageMix = languageMix,
+            intent = LokaIntent.Unknown(""),
+            formattedResponse = "",
+            intents = listOf(LokaIntent.Unknown(""))
+        )
     }
 
     /** Keep spoken wall-clock times in the device's timezone when the remote model supplies a bad offset. */
