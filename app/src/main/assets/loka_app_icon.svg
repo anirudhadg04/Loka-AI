@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">LOKA voice waveform icon</title>
+  <defs>
+    <linearGradient id="wave" x1="152" y1="256" x2="360" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#856BFA"/>
+      <stop offset="1" stop-color="#58C7F7"/>
+    </linearGradient>
+    <radialGradient id="surface" cx="0" cy="0" r="1" gradientTransform="matrix(0 300 -300 0 256 96)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#171A32"/>
+      <stop offset="1" stop-color="#080B1B"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="136" fill="url(#surface)"/>
+  <circle cx="256" cy="256" r="170" fill="none" stroke="#34345C" stroke-width="8"/>
+  <circle cx="256" cy="256" r="151" fill="none" stroke="#856BFA" stroke-opacity=".22" stroke-width="2"/>
+  <g fill="none" stroke="url(#wave)" stroke-linecap="round" stroke-width="24">
+    <path d="M160 238v36"/>
+    <path d="M208 210v92"/>
+    <path d="M256 174v164"/>
+    <path d="M304 210v92"/>
+    <path d="M352 238v36"/>
+  </g>
+  <circle cx="256" cy="256" r="8" fill="#F6F5FF"/>
+</svg>

@@ -11,6 +11,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -25,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -78,6 +83,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.sin
 
 class MainActivity : Activity() {
     companion object {
@@ -295,7 +301,7 @@ class MainActivity : Activity() {
         )
 
         loadChatHistory()
-        setContentView(createContentView())
+        setContentView(createContentView(showSplash = savedInstanceState == null))
 
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         isOnline = hasInternetConnection()
@@ -324,7 +330,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun createContentView(): View {
+    private fun createContentView(showSplash: Boolean): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.loka_screen_background)
@@ -737,7 +743,130 @@ class MainActivity : Activity() {
         root.addView(chatPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         renderChatMessages()
 
-        return root
+        val contentFrame = FrameLayout(this).apply {
+            setBackgroundColor(getColor(R.color.loka_background))
+            addView(root, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+        if (!showSplash) return contentFrame
+
+        val splash = createLoadingScreen()
+        contentFrame.addView(splash, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        splash.post {
+            val brand = splash.getChildAt(0) as? LinearLayout ?: return@post
+            val tagline = brand.getChildAt(2)
+            brand.alpha = 0f
+            brand.translationY = dp(12).toFloat()
+            brand.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(620L)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .start()
+            tagline.alpha = 0f
+            tagline.translationY = dp(8).toFloat()
+            tagline.postDelayed({
+                tagline.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(520L)
+                    .setInterpolator(AccelerateDecelerateInterpolator())
+                    .start()
+            }, 180L)
+            splash.postDelayed({
+                splash.animate()
+                    .alpha(0f)
+                    .setDuration(360L)
+                    .setInterpolator(AccelerateDecelerateInterpolator())
+                    .withEndAction { contentFrame.removeView(splash) }
+                    .start()
+            }, 1_000L)
+        }
+        return contentFrame
+    }
+
+    private fun createLoadingScreen(): FrameLayout {
+        val splash = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.loka_screen_background)
+            isClickable = true
+            isFocusable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        val mark = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xFF11152B.toInt())
+                setStroke(dp(1), 0x6658C7F7)
+            }
+            addView(
+                LoadingWaveformView(
+                    this@MainActivity,
+                    getColor(R.color.loka_teal),
+                    getColor(R.color.loka_cyan)
+                ).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                FrameLayout.LayoutParams(dp(82), dp(64), Gravity.CENTER)
+            )
+        }
+        content.addView(mark, LinearLayout.LayoutParams(dp(156), dp(156)).apply {
+            bottomMargin = dp(26)
+        })
+
+        val wordmark = TextView(this).apply {
+            val label = "LOKA"
+            text = android.text.SpannableString(label).apply {
+                setSpan(
+                    android.text.style.ForegroundColorSpan(getColor(R.color.loka_teal_dark)),
+                    2,
+                    label.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            textSize = 30f
+            letterSpacing = 0.18f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextColor(getColor(R.color.loka_navy))
+            gravity = Gravity.CENTER
+        }
+        content.addView(wordmark, matchWidthWrap())
+
+        val taglineText = "Your instruction. My command."
+        val tagline = TextView(this).apply {
+            text = android.text.SpannableString(taglineText).apply {
+                val accentStart = taglineText.indexOf("My command.")
+                setSpan(
+                    android.text.style.ForegroundColorSpan(getColor(R.color.loka_cyan)),
+                    accentStart,
+                    taglineText.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            textSize = 17f
+            letterSpacing = 0.025f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+            setTextColor(getColor(R.color.loka_muted))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+            contentDescription = taglineText
+        }
+        content.addView(tagline, matchWidthWrap())
+        splash.addView(content, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ))
+        return splash
     }
 
     private fun switchTab(tab: WorkspaceTab) {
@@ -2660,4 +2789,67 @@ class MainActivity : Activity() {
     }
 
     private fun matchWidthWrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+    private class LoadingWaveformView(
+        context: Context,
+        private val purple: Int,
+        private val cyan: Int
+    ) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var phase = 0f
+        private val animator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
+            duration = 1_300L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            animator.start()
+        }
+
+        override fun onDetachedFromWindow() {
+            animator.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val count = 7
+            val slotWidth = width.toFloat() / count
+            val barWidth = slotWidth * 0.34f
+            val centerY = height / 2f
+            for (index in 0 until count) {
+                val pulse = (0.5 + 0.5 * sin(phase + index * 0.72)).toFloat()
+                val barHeight = height * (0.24f + 0.62f * pulse)
+                val centerX = slotWidth * (index + 0.5f)
+                paint.color = blend(purple, cyan, index.toFloat() / (count - 1))
+                canvas.drawRoundRect(
+                    RectF(
+                        centerX - barWidth / 2f,
+                        centerY - barHeight / 2f,
+                        centerX + barWidth / 2f,
+                        centerY + barHeight / 2f
+                    ),
+                    barWidth / 2f,
+                    barWidth / 2f,
+                    paint
+                )
+            }
+        }
+
+        private fun blend(start: Int, end: Int, fraction: Float): Int {
+            val inverse = 1f - fraction
+            return Color.argb(
+                (Color.alpha(start) * inverse + Color.alpha(end) * fraction).toInt(),
+                (Color.red(start) * inverse + Color.red(end) * fraction).toInt(),
+                (Color.green(start) * inverse + Color.green(end) * fraction).toInt(),
+                (Color.blue(start) * inverse + Color.blue(end) * fraction).toInt()
+            )
+        }
+    }
 }
