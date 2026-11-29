@@ -2,6 +2,7 @@ package org.loka.lite.engine
 
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 
 data class ParsedTimeResult(
     val triggerAtMillis: Long,
@@ -59,6 +60,25 @@ object RelativeTimeParser {
     private val wordTimeRegex = Regex(
         """(?i)\b(${wordNumbers.keys.joinToString("|")})\s*(?:baje|gantege|ghantege|o'clock|oclock|ge)\b"""
     )
+    private val minuteWordValues = mapOf(
+        "zero" to 0, "oh" to 0, "o" to 0,
+        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+        "eleven" to 11, "twelve" to 12, "thirteen" to 13, "fourteen" to 14,
+        "fifteen" to 15, "sixteen" to 16, "seventeen" to 17, "eighteen" to 18,
+        "nineteen" to 19, "twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50
+    )
+    private val minuteUnitWords = mapOf(
+        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9
+    )
+    private val spokenMinutePattern =
+        """(?:(?:oh|zero)\s+(?:one|two|three|four|five|six|seven|eight|nine)|zero|oh|o|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|thirty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|forty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|fifty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)"""
+    private val spokenClockRegex = Regex(
+        """(?i)(?:\bat\s+)?\b(${wordNumbers.keys.joinToString("|")})\s+($spokenMinutePattern)\s*(a\.?\s*m\.?|p\.?\s*m\.?)?\b"""
+    )
+    private val spokenClockContextRegex =
+        Regex("""(?i)\b(?:at|by|for|remind(?:er)?|alarm|remember)\b""")
 
     fun parse(text: String, nowMillis: Long, zoneId: ZoneId): ParsedTimeResult? {
         val nowInstant = Instant.ofEpochMilli(nowMillis)
@@ -110,8 +130,24 @@ object RelativeTimeParser {
         var minute = 0
         var explicitMeridiem: String? = null
 
+        val spokenClockMatch = spokenClockRegex.find(working)
+        if (spokenClockMatch != null &&
+            (spokenClockMatch.groupValues[3].isNotEmpty() ||
+                period != null ||
+                spokenClockContextRegex.containsMatchIn(text))
+        ) {
+            rawHour = wordNumbers[spokenClockMatch.groupValues[1].lowercase(Locale.ROOT)] ?: return null
+            minute = parseMinuteWords(spokenClockMatch.groupValues[2]) ?: return null
+            explicitMeridiem = spokenClockMatch.groupValues[3]
+                .takeIf { it.isNotEmpty() }
+                ?.let {
+                    if (it.trimStart().startsWith("a", ignoreCase = true)) "AM" else "PM"
+                }
+            working = removeSpan(working, spokenClockMatch.range)
+        }
+
         val amPmMatch = amPmTimeRegex.find(working)
-        if (amPmMatch != null) {
+        if (rawHour == null && amPmMatch != null) {
             rawHour = amPmMatch.groupValues[1].toIntOrNull()
             minute = amPmMatch.groupValues[2].toIntOrNull() ?: 0
             explicitMeridiem = if (amPmMatch.groupValues[3].lowercase().startsWith("a")) "AM" else "PM"
@@ -211,6 +247,20 @@ object RelativeTimeParser {
         eveningRegex.containsMatchIn(text) -> DayPeriod.EVENING
         nightRegex.containsMatchIn(text) -> DayPeriod.NIGHT
         else -> null
+    }
+
+    private fun parseMinuteWords(words: String): Int? {
+        val parts = words.lowercase(Locale.ROOT).replace('-', ' ').split(Regex("""\s+"""))
+        if (parts.size == 1) return minuteWordValues[parts.single()]
+        if (parts.size == 2) {
+            if (parts.first() == "oh" || parts.first() == "zero") {
+                return minuteUnitWords[parts.last()]
+            }
+            val tens = minuteWordValues[parts.first()] ?: return null
+            val unit = minuteUnitWords[parts.last()] ?: return null
+            return (tens + unit).takeIf { tens >= 20 }
+        }
+        return null
     }
 
     private fun stripPeriods(text: String): String = text

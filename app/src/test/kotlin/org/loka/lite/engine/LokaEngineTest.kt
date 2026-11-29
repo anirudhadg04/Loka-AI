@@ -260,6 +260,47 @@ class LokaEngineTest {
     }
 
     @Test
+    fun spokenNumberWordsWithMeridiemResolveReminderClockTime() {
+        val expectedTrigger = fixedNow.toLocalDate()
+            .atTime(17, 30)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals(
+            LokaIntent.CreateReminder("Call Mom", expectedTrigger),
+            pipeline.process("Remind me to call Mom at five thirty p.m.").intent
+        )
+    }
+
+    @Test
+    fun localSpokenReminderTimeWinsWhenRemoteNluAsksForTimeAgain() {
+        val remote = NluUnderstandingClient { transcript, _ ->
+            ParsedUtterance(
+                originalText = transcript,
+                languageMix = LanguageMix.ENGLISH,
+                intent = LokaIntent.Clarify("What time should I set the reminder for?"),
+                formattedResponse = "What time should I set the reminder for?"
+            )
+        }
+        val router = DynamicNluRouter(
+            localPipeline = pipeline,
+            remoteClient = remote,
+            now = { fixedNow }
+        )
+        val expectedTrigger = fixedNow.toLocalDate()
+            .atTime(17, 30)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals(
+            LokaIntent.CreateReminder("Call Mom", expectedTrigger),
+            router.process("Remind me to call Mom at five thirty p.m.", isOnline = true).intent
+        )
+    }
+
+    @Test
     fun saveNoteWorksAcrossAllThreeLanguageMixes() {
         val en = pipeline.process("Remember, buy milk and bread")
         assertEquals(LanguageMix.ENGLISH, en.languageMix)
