@@ -5,22 +5,18 @@ fun interface NluUnderstandingClient {
     fun understand(transcript: String, localDateTime: String): ParsedUtterance
 }
 
-/** Uses the language model for intent classification and keeps local keyword rules for medical safety only. */
+/**
+ * Routes a transcript to the language model when one is configured and reachable, and falls back to the
+ * deterministic on-device [LokaPipeline] when there is no API key, no network, or the remote call fails.
+ * Medical-safety screening always runs locally first and cannot be overridden by either path.
+ */
 class DynamicNluRouter(
+    private val localPipeline: LokaPipeline?,
     private val remoteClient: NluUnderstandingClient?,
     private val allowHindiRepliesProvider: () -> Boolean = { true },
-    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
-    private val assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null }
+    private val assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null },
+    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() }
 ) {
-    @Suppress("UNUSED_PARAMETER")
-    constructor(
-        localPipeline: LokaPipeline,
-        remoteClient: NluUnderstandingClient?,
-        allowHindiRepliesProvider: () -> Boolean = { true },
-        now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
-        assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null }
-    ) : this(remoteClient, allowHindiRepliesProvider, now, assistantLanguageProvider)
-
     private val devanagariRegex = Regex("[\u0900-\u097F]")
     private val formatter = ResponseFormatter(
         clock = { now().toInstant().toEpochMilli() },
@@ -32,7 +28,8 @@ class DynamicNluRouter(
         sttLanguageCode: String? = null,
         isOnline: Boolean
     ): ParsedUtterance {
-        val localResult = languageContext(transcript, sttLanguageCode)
+        val localResult = localPipeline?.process(transcript, sttLanguageCode)
+            ?: languageContext(transcript, sttLanguageCode)
         val medicalSafetyLevel = MedicalSafetyAnalyzer.classify(
             transcript,
             sttLanguageCode,
@@ -53,19 +50,31 @@ class DynamicNluRouter(
                 assistantReply = null
             )
         }
+        // Date/time answers come from the device clock and timezone, never from a model guess.
+        if (localPipeline != null && localResult.intents.any { it is LokaIntent.DirectAnswer }) {
+            return localResult
+        }
         val client = remoteClient
-        if (!isOnline || client == null) return understandingUnavailable(localResult)
+        if (!isOnline || client == null) return offlineResult(localResult)
 
         val remoteResult = runCatching {
             val currentTime = now()
             val localTime = currentTime.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
             client.understand(localResult.originalText, localTime)
                 .copy(originalText = localResult.originalText)
-        }.getOrElse { return understandingUnavailable(localResult) }
+        }.getOrElse { return offlineResult(localResult) }
 
         val remoteWithLocalTime = preserveExplicitReminderTime(remoteResult, localResult.originalText)
-        return sanitizeLanguageConsistency(remoteWithLocalTime, localResult)
+        // If the user already spoke a complete reminder, don't let the model re-ask for its time.
+        val localHasReminder = localPipeline != null && localResult.intents.any { it is LokaIntent.CreateReminder }
+        val remoteHasReminder = remoteWithLocalTime.intents.any { it is LokaIntent.CreateReminder }
+        val resolved = if (localHasReminder && !remoteHasReminder) localResult else remoteWithLocalTime
+        return sanitizeLanguageConsistency(resolved, localResult)
     }
+
+    /** On-device understanding when a pipeline is wired in; otherwise an explicit "unavailable" reply. */
+    private fun offlineResult(local: ParsedUtterance): ParsedUtterance =
+        if (localPipeline != null) local else understandingUnavailable(local)
 
     private fun understandingUnavailable(local: ParsedUtterance): ParsedUtterance {
         val reply = org.loka.lite.speech.AssistantReplyStrings

@@ -62,6 +62,7 @@ import org.loka.lite.engine.DynamicNluRouter
 import org.loka.lite.engine.LanguageMix
 import org.loka.lite.engine.LanguageMixDetector
 import org.loka.lite.engine.LokaIntent
+import org.loka.lite.engine.LokaPipeline
 import org.loka.lite.engine.MedicalSafetyAnalyzer
 import org.loka.lite.engine.MedicalSafetyLevel
 import org.loka.lite.engine.OfflineLanguageNormalizer
@@ -141,6 +142,17 @@ class MainActivity : Activity() {
     private lateinit var deviceCapabilityManager: DeviceCapabilityManager
     private lateinit var executionVerifier: ExecutionVerifier
     private lateinit var executionCoordinator: ExecutionCoordinator
+    /** On-device parser used whenever Sarvam is not configured, offline, or failing. */
+    private val offlinePipeline = LokaPipeline(
+        installedAppNamesProvider = {
+            if (::deviceCapabilityManager.isInitialized) {
+                deviceCapabilityManager.currentProfile().installedAppNames()
+            } else {
+                emptyList()
+            }
+        },
+        assistantLanguageProvider = { selectedAssistantLanguage }
+    )
     private val languagePreferences by lazy { getSharedPreferences("loka_preferences", MODE_PRIVATE) }
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
@@ -168,6 +180,7 @@ class MainActivity : Activity() {
             return cachedNluClient
         }
     private fun buildNluRouter(): DynamicNluRouter = DynamicNluRouter(
+        localPipeline = offlinePipeline,
         remoteClient = sarvamClient,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
         assistantLanguageProvider = { selectedAssistantLanguage }

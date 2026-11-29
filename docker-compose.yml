@@ -1,72 +1,23 @@
+# Start with:  docker compose up --build
+# Then open:   http://localhost:3000
+#
+# No .env file or API key is needed. Optionally copy .env.example to .env and add a
+# Sarvam key to enable online NLU, the Chat tab and news translation.
+
 services:
-  apk-build:
+  loka-ai:
     build:
       context: .
       dockerfile: Dockerfile
-      target: apk-export
-      args:
-        SARVAM_API_KEY: ${SARVAM_API_KEY:-}
-        SARVAM_BACKUP_API_KEY: ${SARVAM_BACKUP_API_KEY:-}
-    command: ["sh", "-c", "cp /loka-ai.apk /artifacts/loka-ai.apk"]
-    volumes:
-      - apk_artifact:/artifacts
-    restart: "no"
-
-  android:
-    image: budtmo/docker-android:emulator_14.0
-    depends_on:
-      apk-build:
-        condition: service_completed_successfully
-    environment:
-      EMULATOR_DEVICE: "Samsung Galaxy S10"
-      EMULATOR_GPU: software
-      WEB_VNC: "true"
-    expose:
-      - "5555"
-      - "6080"
-    shm_size: 2gb
-    restart: unless-stopped
-
-  app-screen:
-    image: nginx:1.27-alpine
-    depends_on:
-      install-apk:
-        condition: service_completed_successfully
+    image: loka-ai-web:1.0.0
     ports:
-      - "${PORT:-3000}:80"
+      - "${PORT:-3000}:3000"
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_BACKUP_API_KEY: ${SARVAM_BACKUP_API_KEY:-}
     volumes:
-      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - loka-data:/data
     restart: unless-stopped
-
-  install-apk:
-    image: ghcr.io/cirruslabs/android-sdk:35
-    depends_on:
-      android:
-        condition: service_started
-    entrypoint: ["/bin/bash", "-lc"]
-    command:
-      - |
-        set -euo pipefail
-        echo "Waiting for Android emulator..."
-        for attempt in {1..180}; do
-          adb connect android:5555 >/dev/null 2>&1 || true
-          if adb -s android:5555 get-state 2>/dev/null | grep -q '^device$'; then
-            break
-          fi
-          if [ "$$attempt" -eq 180 ]; then
-            echo "Emulator did not become available on port 5555." >&2
-            exit 1
-          fi
-          sleep 2
-        done
-        adb -s android:5555 wait-for-device
-        adb -s android:5555 install -r /artifacts/loka-ai.apk
-        adb -s android:5555 shell am force-stop org.loka.lite >/dev/null 2>&1 || true
-        adb -s android:5555 shell monkey -p org.loka.lite 1
-        echo "Loka AI APK installed and launched."
-    volumes:
-      - apk_artifact:/artifacts:ro
-    restart: "no"
 
 volumes:
-  apk_artifact:
+  loka-data:

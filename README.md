@@ -16,6 +16,34 @@ The selected assistant language controls replies and speech output. The offline 
 
 ---
 
+## Quick Start (Docker)
+
+```sh
+docker compose up --build
+```
+
+Open **http://localhost:3000**. No `.env` file or API key is needed.
+
+The container runs the **Loka AI web preview**: a small Kotlin/JVM server ([`server/`](server)) that compiles the Android app's own engine directly from `app/src/main/kotlin` (intent parser, language normalizer, medical safety gate, reply strings for all 11 languages, restricted news gateway, Sarvam client) and serves the phone's main screen in the browser. Nothing is re-implemented: a command typed on the page goes through the same `DynamicNluRouter` → `LokaPipeline` → `ResponseFormatter` path as on the phone.
+
+| On the page | How it works in Docker |
+| :--- | :--- |
+| Notes, reminders, delete with yes/no confirmation | Stored in the `loka-data` Docker volume (the phone uses SQLite) |
+| Date/time, clarifying questions, compound commands, 11 languages | The app's on-device engine |
+| Health safety gate | The app's `MedicalSafetyAnalyzer`, with a Google Maps hospital link |
+| Live news | The app's `RestrictedNewsGateway` (Google News RSS) |
+| Maps, WhatsApp draft, in-app search | Opened as web links |
+| Launching installed apps, Accessibility agent | Shown as what the phone would do; these need an Android device |
+| Voice input and spoken replies | Browser speech recognition/synthesis (Chrome or Edge), like the app's offline Android fallback |
+| Snake game | Built in |
+| **Download APK** button | Serves `releases/loka-ai-v1.0.apk` |
+
+**Optional key:** copy `.env.example` to `.env` and set `SARVAM_API_KEY` to turn on online NLU, the Chat tab, and news translation. Without it, those features show *"API key not configured. Please add your key to enable this feature."* and everything else keeps working. Keys are passed to the container at runtime only and are never baked into the image.
+
+**Config:** the server listens on `0.0.0.0:3000` inside the container; set `PORT` in `.env` to change the host port. `GET /healthz` is used for the container health check.
+
+---
+
 ## Download & Install (Android APK)
 
 > [!NOTE]
@@ -91,6 +119,7 @@ Loka AI includes an optional **Loka AI Accessibility Agent** (`LokaAccessibility
   - **NLU:** `sarvam-105b-conversations` receives only the single transcribed sentence and current date/time—never local notes, reminders, contacts, or conversation history—and returns an allowlisted JSON intent + mirrored reply.
   - **TTS:** `bulbul:v3` speaks responses aloud in the selected supported language and deletes the temporary playback WAV immediately.
 - **Offline / Fallback Mode (100% On-Device):**
+  - Used automatically when no Sarvam key is configured, the phone is offline, or a Sarvam request fails.
   - Falls back to Android `SpeechRecognizer` (`EXTRA_PREFER_OFFLINE`), the deterministic Kotlin engine (`LokaPipeline`), and Android `TextToSpeech`.
   - Saved notes, reminders, and scheduled alarms stay 100% on-device in SQLite.
 - **Restricted News Gateway:** Sends only the sanitized `GetNews.query` to Google News RSS (`news.google.com/rss/search`), with size-limited XML parsing and DTD/external entities disabled.
@@ -117,17 +146,14 @@ Loka AI includes an optional **Loka AI Accessibility Agent** (`LokaAccessibility
   .\gradlew.bat installDebug
   ```
 
-### Option B: Docker Android Emulator (Linux with `/dev/kvm`)
-Docker builds the Kotlin Android APK (`apk-build`), starts an Android 14 emulator (`budtmo/docker-android:emulator_14.0`), installs `org.loka.lite`, and exposes the emulator screen via noVNC on port `3000`:
+### Option B: Web Preview (Docker)
+See [Quick Start](#quick-start-docker): `docker compose up --build`, then open `http://localhost:3000`. It works on Windows, macOS, and Linux and needs no Android SDK, emulator, or KVM.
 
-```sh
-docker compose up --build
+To run the web preview without Docker (JDK 17):
+```powershell
+.\gradlew.bat -p server test installDist
+.\server\build\install\loka-web\bin\loka-web.bat   # http://localhost:3000
 ```
-
-Open `http://localhost:3000` (or the host port set with `PORT`). No `.env` file or API key is required.
-
-> [!NOTE]
-> `budtmo/docker-android:emulator_14.0` requires hardware virtualization (`/dev/kvm`), which is typically available on Linux hosts with KVM enabled and unavailable inside Windows Docker Desktop.
 
 ---
 
