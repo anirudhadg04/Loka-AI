@@ -2,142 +2,206 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Loka AI — Multilingual Voice Assistant</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Loka AI — Android Voice Interface</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Header & Language Greeting -->
-    <header class="top-bar">
-      <div class="brand">
-        <div class="brand-dot" aria-hidden="true"></div>
-        <div>
-          <h1>Loka AI</h1>
-          <p class="subtitle">Voice-first · Privacy-conscious</p>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <div class="device-stage">
+    <div class="phone-frame" role="application" aria-label="Loka AI Android App">
+      <!-- Android Status Bar -->
+      <div class="android-statusbar">
+        <span id="clockText">9:41</span>
+        <div class="status-icons">
+          <span class="pill-mini" id="keyStatusBadge">
+            <span class="dot"></span>
+            <span id="keyStatusText">Offline</span>
+          </span>
         </div>
       </div>
 
-      <div class="header-controls">
-        <div id="keyStatusBadge" class="status-chip status-offline" role="status">
-          <span class="status-indicator" aria-hidden="true"></span>
-          <span id="keyStatusText">Checking status…</span>
-        </div>
-        <label class="sr-only" for="languageSelect">Assistant Language</label>
-        <select id="languageSelect" class="lang-select" aria-label="Select assistant language"></select>
-      </div>
-    </header>
-
-    <!-- Greeting & Mode Tabs -->
-    <section class="greeting-section">
-      <p id="greetingText" class="greeting-text">Hello! Tap the mic or type a command.</p>
-      <div class="tabs" role="tablist" aria-label="Workspace mode">
-        <button id="tabActions" class="tab-btn active" role="tab" aria-selected="true">Actions</button>
-        <button id="tabChat" class="tab-btn" role="tab" aria-selected="false">Chat</button>
-        <button id="tabSnake" class="tab-btn" type="button">Snake Game</button>
-      </div>
-    </section>
-
-    <!-- Primary Voice Action + Input -->
-    <main class="main-stage">
-      <div class="voice-stage">
-        <button id="micBtn" class="voice-orb" type="button" aria-label="Start voice command">
-          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="22"/>
-          </svg>
+      <!-- App Top Bar -->
+      <header class="app-header">
+        <button id="langPickerBtn" class="greeting-pill" type="button" aria-label="Change assistant language">
+          <span class="globe" aria-hidden="true">🌐</span>
+          <span id="currentLangLabel">English</span>
+          <span class="chev" aria-hidden="true">▾</span>
         </button>
-        <div id="micStatusChip" class="status-chip">Ready</div>
+
+        <div class="header-right">
+          <button id="ttsToggleBtn" class="icon-btn active" type="button" title="Toggle voice replies" aria-label="Toggle voice replies">
+            🔊
+          </button>
+        </div>
+      </header>
+
+      <!-- Greeting + Segmented Mode Tabs -->
+      <div class="hero-top">
+        <p id="greetingText" class="greeting-text">Hello! Tap the orb or type a command.</p>
+        <div class="segmented" role="tablist" aria-label="Workspace mode">
+          <button id="tabActions" class="seg-btn active" role="tab" aria-selected="true" type="button">Actions</button>
+          <button id="tabChat" class="seg-btn" role="tab" aria-selected="false" type="button">Chat</button>
+        </div>
       </div>
 
-      <form id="commandForm" class="command-form">
-        <label class="sr-only" for="commandInput">Type a voice command or message</label>
+      <!-- Scrollable Content Area -->
+      <main class="phone-scroll">
+        <!-- Actions View -->
+        <section id="actionsView" class="view-section">
+          <div class="orb-container">
+            <div class="orb-ring ring-1" aria-hidden="true"></div>
+            <div class="orb-ring ring-2" aria-hidden="true"></div>
+            <button id="micBtn" class="voice-orb" type="button" aria-label="Tap to speak">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </button>
+            <div id="micStatusChip" class="mic-status">Tap orb to speak</div>
+            <div id="audioMeter" class="audio-meter hidden" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+
+          <!-- Response Card -->
+          <div id="responseCard" class="glass-card" aria-live="polite">
+            <div class="card-meta">
+              <span id="intentBadge" class="badge">Offline Engine</span>
+              <span id="sourceLabel" class="meta-text">Ready</span>
+            </div>
+            <p id="recognizedLine" class="recognized hidden"></p>
+            <p id="replyText" class="reply-text">
+              Try saving a note, setting a reminder, checking live news, nearby Maps, or playing Snake.
+            </p>
+            <div id="extraActions" class="extra-actions"></div>
+            <div id="newsContainer" class="news-list hidden"></div>
+          </div>
+
+          <!-- Sample Command Chips -->
+          <div class="chips-row" aria-label="Quick commands">
+            <button type="button" class="chip" data-cmd="Remember buy milk and bread">📝 Remember milk</button>
+            <button type="button" class="chip" data-cmd="Remind me to call Mom at 7pm">⏰ Call Mom 7pm</button>
+            <button type="button" class="chip" data-cmd="What is today's date and time?">🕒 Date &amp; Time</button>
+            <button type="button" class="chip" data-cmd="News in Bengaluru">📰 Live News</button>
+            <button type="button" class="chip" data-cmd="Nearest hospital">📍 Nearby Maps</button>
+            <button type="button" class="chip" data-cmd="Play Snake">🐍 Play Snake</button>
+          </div>
+        </section>
+
+        <!-- Chat View -->
+        <section id="chatView" class="view-section hidden">
+          <div class="chat-header-row">
+            <span class="meta-text">Loka AI Conversation</span>
+            <button id="clearChatBtn" type="button" class="text-link">Clear</button>
+          </div>
+          <div id="chatMessages" class="chat-messages">
+            <div class="chat-bubble assistant">
+              Hi! Ask anything in Chat mode. If <code>SARVAM_API_KEY</code> is not set, I'll let you know and keep offline actions ready.
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Quick Dock for Local Android Features -->
+      <nav class="dock-bar" aria-label="App shortcuts">
+        <button id="openNotesBtn" class="dock-btn" type="button">
+          <span class="dock-icon">📝</span>
+          <span>Notes (<strong id="notesCount">0</strong>)</span>
+        </button>
+        <button id="openRemindersBtn" class="dock-btn" type="button">
+          <span class="dock-icon">⏰</span>
+          <span>Reminders (<strong id="remindersCount">0</strong>)</span>
+        </button>
+        <button id="quickNewsBtn" class="dock-btn" type="button">
+          <span class="dock-icon">📰</span>
+          <span>News</span>
+        </button>
+        <button id="openSnakeBtn" class="dock-btn" type="button">
+          <span class="dock-icon">🐍</span>
+          <span>Snake</span>
+        </button>
+      </nav>
+
+      <!-- Bottom Input Bar -->
+      <form id="commandForm" class="input-bar">
+        <label class="sr-only" for="commandInput">Type a command or message</label>
         <input
           id="commandInput"
           type="text"
-          placeholder="Try: Remember buy milk · Remind me at 7pm · News in Bengaluru · Play Snake"
+          placeholder="Ask Loka or type a command…"
           autocomplete="off"
         />
-        <button type="submit" class="send-btn">Send</button>
+        <button type="submit" class="send-fab" aria-label="Send command">➤</button>
       </form>
 
-      <!-- Quick Example Pills -->
-      <div class="quick-pills" aria-label="Sample commands">
-        <button type="button" class="pill" data-cmd="Remember buy milk and bread">Save Note</button>
-        <button type="button" class="pill" data-cmd="Remind me to call Mom at 7pm">Set Reminder</button>
-        <button type="button" class="pill" data-cmd="What is today's date and time?">Date &amp; Time</button>
-        <button type="button" class="pill" data-cmd="News in Bengaluru">Live News</button>
-        <button type="button" class="pill" data-cmd="Nearest hospital">Nearby Maps</button>
-        <button type="button" class="pill" data-cmd="Play Snake">Play Snake</button>
-      </div>
-
-      <!-- Conversation / Response Card -->
-      <section id="responseCard" class="card response-card" aria-live="polite">
-        <div class="card-header">
-          <span id="intentBadge" class="badge">Offline Engine</span>
-          <span id="sourceLabel" class="muted-meta">Ready for input</span>
-        </div>
-        <p id="recognizedLine" class="recognized-text hidden"></p>
-        <p id="replyText" class="reply-text">
-          Loka AI runs offline commands, notes, reminders, health safety checks, live Google News RSS, and the Snake game locally — no API keys required.
-        </p>
-        <div id="extraActions" class="extra-actions"></div>
-        <div id="newsContainer" class="news-list hidden"></div>
-      </section>
-
-      <!-- Chat Thread (visible in Chat tab) -->
-      <section id="chatPanel" class="card chat-panel hidden">
-        <div class="card-header">
-          <h2>Chat History</h2>
-          <button id="clearChatBtn" type="button" class="text-btn">Clear</button>
-        </div>
-        <div id="chatMessages" class="chat-messages"></div>
-      </section>
-
-      <!-- Saved Notes & Reminders Grid -->
-      <section class="storage-grid">
-        <div class="card">
-          <div class="card-header">
+      <!-- Bottom Sheet: Notes -->
+      <div id="notesSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="Saved Notes">
+        <div class="sheet-card">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
             <h2>Saved Notes</h2>
-            <span id="notesCount" class="muted-meta">0</span>
+            <button type="button" class="text-link close-sheet" data-sheet="notesSheet">Done</button>
           </div>
-          <ul id="notesList" class="item-list">
-            <li class="empty-state">No notes yet. Try "Remember buy milk".</li>
-          </ul>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Reminders</h2>
-            <span id="remindersCount" class="muted-meta">0</span>
-          </div>
-          <ul id="remindersList" class="item-list">
-            <li class="empty-state">No reminders yet. Try "Remind me at 7pm".</li>
-          </ul>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- Built-in Snake Game Modal -->
-  <div id="snakeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="snakeTitle">
-    <div class="modal-card">
-      <div class="card-header">
-        <h2 id="snakeTitle">Loka Snake</h2>
-        <div class="snake-scores">
-          <span>Score: <strong id="snakeScore">0</strong></span>
-          <span>Best: <strong id="snakeBest">0</strong></span>
-          <button id="closeSnakeBtn" type="button" class="text-btn">Close</button>
+          <form id="addNoteForm" class="sheet-add-form">
+            <input id="newNoteInput" type="text" placeholder="Add a new note…" />
+            <button type="submit" class="mini-btn">Add</button>
+          </form>
+          <ul id="notesList" class="sheet-list"></ul>
         </div>
       </div>
-      <canvas id="snakeCanvas" width="320" height="320"></canvas>
-      <div class="snake-controls">
-        <button type="button" class="dpad" data-dir="UP">▲</button>
-        <div class="dpad-row">
-          <button type="button" class="dpad" data-dir="LEFT">◀</button>
-          <button type="button" class="dpad" data-dir="DOWN">▼</button>
-          <button type="button" class="dpad" data-dir="RIGHT">▶</button>
+
+      <!-- Bottom Sheet: Reminders -->
+      <div id="remindersSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="Reminders">
+        <div class="sheet-card">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h2>Reminders</h2>
+            <button type="button" class="text-link close-sheet" data-sheet="remindersSheet">Done</button>
+          </div>
+          <form id="addReminderForm" class="sheet-add-form">
+            <input id="newReminderInput" type="text" placeholder="Remind me to…" />
+            <button type="submit" class="mini-btn">Add</button>
+          </form>
+          <ul id="remindersList" class="sheet-list"></ul>
+        </div>
+      </div>
+
+      <!-- Bottom Sheet: Languages -->
+      <div id="langSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="Select Language">
+        <div class="sheet-card">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h2>Assistant Language</h2>
+            <button type="button" class="text-link close-sheet" data-sheet="langSheet">Close</button>
+          </div>
+          <div id="langList" class="lang-list"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Sheet: Snake Game -->
+      <div id="snakeSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="Loka Snake">
+        <div class="sheet-card snake-card">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <h2>Loka Snake</h2>
+            <div class="snake-scores">
+              <span>Score: <strong id="snakeScore">0</strong></span>
+              <span>Best: <strong id="snakeBest">0</strong></span>
+              <button type="button" class="text-link" id="closeSnakeBtn">Close</button>
+            </div>
+          </div>
+          <canvas id="snakeCanvas" width="288" height="288"></canvas>
+          <div class="snake-controls">
+            <button type="button" class="dpad" data-dir="UP">▲</button>
+            <div class="dpad-row">
+              <button type="button" class="dpad" data-dir="LEFT">◀</button>
+              <button type="button" class="dpad" data-dir="DOWN">▼</button>
+              <button type="button" class="dpad" data-dir="RIGHT">▶</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
