@@ -1,6 +1,8 @@
 package org.loka.lite.engine
 
 import org.loka.lite.news.NewsItem
+import org.loka.lite.speech.AssistantLanguage
+import org.loka.lite.speech.AssistantReplyStrings
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -9,8 +11,15 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
+private fun renderReplyTemplate(template: String, vararg values: Pair<String, String>): String {
+    val replacements = values.toMap()
+    return Regex("\\{([A-Za-z]+)\\}").replace(template) { match ->
+        replacements[match.groupValues[1]] ?: match.value
+    }
+}
+
 /**
- * Formats confirmation, clarification, and fallback messages in the user's detected [LanguageMix].
+ * Formats assistant replies using the selected language unless the user deliberately code-mixes.
  */
 class ResponseFormatter(
     private val clock: () -> Long = { System.currentTimeMillis() },
@@ -20,7 +29,16 @@ class ResponseFormatter(
     private val shortDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
     private val verbTargetRegex = Regex("""(?i)^(call|message|text|email|wish|pay|meet|send)\s+(.+)$""")
 
-    fun format(intent: LokaIntent, languageMix: LanguageMix): String = when (intent) {
+    fun format(
+        intent: LokaIntent,
+        languageMix: LanguageMix,
+        assistantLanguage: AssistantLanguage? = null,
+        mirrorMixedLanguage: Boolean = false
+    ): String {
+        if (assistantLanguage != null && (!mirrorMixedLanguage || languageMix == LanguageMix.ENGLISH)) {
+            return formatInAssistantLanguage(intent, assistantLanguage)
+        }
+        return when (intent) {
         is LokaIntent.CreateReminder -> formatReminder(intent, languageMix)
         is LokaIntent.SaveNote -> formatNote(intent, languageMix)
         is LokaIntent.DeleteNote -> confirmDeletePrompt(intent, languageMix)
@@ -34,6 +52,84 @@ class ResponseFormatter(
         is LokaIntent.DirectAnswer -> intent.reply
         is LokaIntent.Clarify -> intent.promptInUserMix
         is LokaIntent.Unknown -> intent.fallbackMessage
+        }
+    }
+
+    private fun formatInAssistantLanguage(intent: LokaIntent, language: AssistantLanguage): String {
+        if (language == AssistantLanguage.ENGLISH) return format(intent, LanguageMix.ENGLISH)
+        val copy = AssistantReplyStrings.forLanguage(language)
+        return when (intent) {
+            is LokaIntent.CreateReminder -> {
+                val target = Instant.ofEpochMilli(intent.triggerAtMillis).atZone(zoneId)
+                val formattedTime = target.format(
+                    DateTimeFormatter.ofPattern("EEE, d MMM yyyy h:mm a", Locale.forLanguageTag(language.code))
+                )
+                renderReplyTemplate(copy.reminderSet, "time" to formattedTime, "action" to intent.title)
+            }
+            is LokaIntent.SaveNote -> renderReplyTemplate(copy.noteSaved, "content" to intent.content)
+            is LokaIntent.DeleteNote,
+            is LokaIntent.DeleteReminder -> renderReplyTemplate(
+                copy.deleteConfirmation,
+                "target" to localizedDeleteTarget(intent, language)
+            )
+            is LokaIntent.OpenApp -> renderReplyTemplate(copy.openingApp, "app" to intent.appQuery)
+            is LokaIntent.SearchInApp -> renderReplyTemplate(
+                copy.searchingApp,
+                "query" to intent.query,
+                "app" to intent.appQuery
+            )
+            is LokaIntent.UiAutomate -> renderReplyTemplate(
+                copy.runningAutomation,
+                "instruction" to intent.instruction,
+                "appSuffix" to localizedAppSuffix(intent.appQuery, language)
+            )
+            is LokaIntent.SendWhatsAppMessage -> renderReplyTemplate(copy.whatsappReady, "contact" to intent.contactQuery)
+            is LokaIntent.GetNews -> renderReplyTemplate(copy.checkingNews, "query" to intent.query)
+            is LokaIntent.OpenMaps -> renderReplyTemplate(copy.searchingMaps, "query" to intent.query)
+            is LokaIntent.DirectAnswer -> intent.reply
+            is LokaIntent.Clarify -> intent.promptInUserMix
+            is LokaIntent.Unknown -> copy.unknownFallback
+        }
+    }
+
+    private fun localizedDeleteTarget(intent: LokaIntent, language: AssistantLanguage): String {
+        val query = when (intent) {
+            is LokaIntent.DeleteNote -> intent.query
+            is LokaIntent.DeleteReminder -> intent.query
+            else -> ""
+        }
+        if (query.isNotBlank() && !query.equals("all", ignoreCase = true)) return query
+        return when (language) {
+            AssistantLanguage.ENGLISH -> if (intent is LokaIntent.DeleteReminder) "all reminders" else "all saved notes"
+            AssistantLanguage.HINDI -> if (intent is LokaIntent.DeleteReminder) "सभी रिमाइंडर" else "सभी सहेजे गए नोट"
+            AssistantLanguage.BENGALI -> if (intent is LokaIntent.DeleteReminder) "সব রিমাইন্ডার" else "সব সংরক্ষিত নোট"
+            AssistantLanguage.GUJARATI -> if (intent is LokaIntent.DeleteReminder) "બધા રિમાઇન્ડર" else "બધી સાચવેલી નોંધો"
+            AssistantLanguage.KANNADA -> if (intent is LokaIntent.DeleteReminder) "ಎಲ್ಲಾ ರಿಮೈಂಡರ್‌ಗಳು" else "ಉಳಿಸಿದ ಎಲ್ಲಾ ನೋಟ್‌ಗಳು"
+            AssistantLanguage.MALAYALAM -> if (intent is LokaIntent.DeleteReminder) "എല്ലാ റിമൈൻഡറുകളും" else "സൂക്ഷിച്ച എല്ലാ കുറിപ്പുകളും"
+            AssistantLanguage.MARATHI -> if (intent is LokaIntent.DeleteReminder) "सर्व रिमाइंडर" else "सर्व जतन केलेल्या नोट्स"
+            AssistantLanguage.ODIA -> if (intent is LokaIntent.DeleteReminder) "ସମସ୍ତ ରିମାଇଣ୍ଡର" else "ସମସ୍ତ ସେଭ୍ ନୋଟ୍"
+            AssistantLanguage.PUNJABI -> if (intent is LokaIntent.DeleteReminder) "ਸਾਰੇ ਰਿਮਾਈਂਡਰ" else "ਸਾਰੇ ਸੰਭਾਲੇ ਨੋਟ"
+            AssistantLanguage.TAMIL -> if (intent is LokaIntent.DeleteReminder) "எல்லா நினைவூட்டல்களையும்" else "சேமித்த எல்லா குறிப்புகளையும்"
+            AssistantLanguage.TELUGU -> if (intent is LokaIntent.DeleteReminder) "అన్ని రిమైండర్‌లు" else "సేవ్ చేసిన అన్ని నోట్స్"
+        }
+    }
+
+    private fun localizedAppSuffix(appQuery: String, language: AssistantLanguage): String {
+        if (appQuery.isBlank()) return ""
+        val suffix = when (language) {
+            AssistantLanguage.ENGLISH -> " in {app}"
+            AssistantLanguage.HINDI -> " {app} में"
+            AssistantLanguage.BENGALI -> " {app}-এ"
+            AssistantLanguage.GUJARATI -> " {app} માં"
+            AssistantLanguage.KANNADA -> " {app} ನಲ್ಲಿ"
+            AssistantLanguage.MALAYALAM -> " {app}-ൽ"
+            AssistantLanguage.MARATHI -> " {app} मध्ये"
+            AssistantLanguage.ODIA -> " {app} ରେ"
+            AssistantLanguage.PUNJABI -> " {app} ਵਿੱਚ"
+            AssistantLanguage.TAMIL -> " {app}-இல்"
+            AssistantLanguage.TELUGU -> " {app}లో"
+        }
+        return suffix.replace("{app}", appQuery)
     }
 
     private fun formatReminder(intent: LokaIntent.CreateReminder, mix: LanguageMix): String {
@@ -218,10 +314,30 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "ಆಯ್ತು, ಏನನ್ನೂ delete ಮಾಡಿಲ್ಲ."
         }
 
+        fun deleteCancelled(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            deleteCancelled(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).deleteCancelled
+        }
+
         fun clarificationCancelled(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "Okay, cancelled that request."
             LanguageMix.HINGLISH -> "ठीक है, वह request cancel कर दिया।"
             LanguageMix.KANNADA_ENGLISH -> "ಆಯ್ತು, ಆ request cancel ಮಾಡಿದ್ದೀನಿ."
+        }
+
+        fun clarificationCancelled(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            clarificationCancelled(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).clarificationCancelled
         }
 
         fun appNotFound(appName: String, mix: LanguageMix): String = when (mix) {
@@ -230,16 +346,55 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "ಈ device ಅಲ್ಲಿ $appName app ಸಿಗಲಿಲ್ಲ."
         }
 
+        fun appNotFound(
+            appName: String,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            appNotFound(appName, mix)
+        } else {
+            renderReplyTemplate(AssistantReplyStrings.forLanguage(assistantLanguage).appNotFound, "app" to appName)
+        }
+
         fun appSearchUnsupported(appName: String, mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "I can open $appName, but in-app search is not supported there yet."
             LanguageMix.HINGLISH -> "$appName open कर सकता हूँ, लेकिन उस app के अंदर search अभी supported नहीं है।"
             LanguageMix.KANNADA_ENGLISH -> "$appName open ಮಾಡಬಹುದು, ಆದರೆ app ಒಳಗೆ search ಇನ್ನೂ support ಆಗಿಲ್ಲ."
         }
 
+        fun appSearchUnsupported(
+            appName: String,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            appSearchUnsupported(appName, mix)
+        } else {
+            renderReplyTemplate(
+                AssistantReplyStrings.forLanguage(assistantLanguage).appSearchUnsupported,
+                "app" to appName
+            )
+        }
+
         fun appSearchUnavailable(appName: String, mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "I couldn't open $appName search on this device."
             LanguageMix.HINGLISH -> "इस device पर $appName search open नहीं हो पाया।"
             LanguageMix.KANNADA_ENGLISH -> "ಈ device ಅಲ್ಲಿ $appName search open ಮಾಡಕ್ಕೆ ಆಗಲಿಲ್ಲ."
+        }
+
+        fun appSearchUnavailable(
+            appName: String,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            appSearchUnavailable(appName, mix)
+        } else {
+            renderReplyTemplate(
+                AssistantReplyStrings.forLanguage(assistantLanguage).appSearchUnavailable,
+                "app" to appName
+            )
         }
 
         fun uiAutomationEnableService(mix: LanguageMix): String = when (mix) {
@@ -350,6 +505,20 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "$contact ಗೆ pre-filled message share ಮಾಡಲು app select ಮಾಡಿ. Send ಮಾಡುವ ಮೊದಲು review ಮಾಡಿ."
         }
 
+        fun messageShareFallback(
+            contact: String,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            messageShareFallback(contact, mix)
+        } else {
+            renderReplyTemplate(
+                AssistantReplyStrings.forLanguage(assistantLanguage).messageShareFallback,
+                "contact" to contact
+            )
+        }
+
         fun whatsappMessageClarification(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "Who should I message, and what should the message say?"
             LanguageMix.HINGLISH -> "किसे message भेजना है, और message में क्या लिखना है?"
@@ -362,10 +531,30 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "Recipient ಹುಡುಕಲು contacts allow ಮಾಡಿ, ಅಥವಾ message share ಮಾಡಲು app select ಮಾಡಿ."
         }
 
+        fun contactsPermissionRequired(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            contactsPermissionRequired(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).contactsPermissionRequired
+        }
+
         fun notificationPermissionRequired(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "Allow notifications to set this reminder."
             LanguageMix.HINGLISH -> "Reminder set करने के लिए notifications allow कीजिए।"
             LanguageMix.KANNADA_ENGLISH -> "Reminder set ಮಾಡಲು notifications allow ಮಾಡಿ."
+        }
+
+        fun notificationPermissionRequired(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            notificationPermissionRequired(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).notificationPermissionRequired
         }
 
         fun localActionFailed(mix: LanguageMix): String = when (mix) {
@@ -374,16 +563,46 @@ class ResponseFormatter(
             LanguageMix.KANNADA_ENGLISH -> "ಈ action ಮಾಡಕ್ಕೆ ಆಗಲಿಲ್ಲ. ಮತ್ತೆ try ಮಾಡಿ."
         }
 
+        fun localActionFailed(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            localActionFailed(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).localActionFailed
+        }
+
         fun newsOffline(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "Live news needs an internet connection. Please reconnect and try again."
             LanguageMix.HINGLISH -> "Live news के लिए internet connection चाहिए। Connect करके फिर try कीजिए।"
             LanguageMix.KANNADA_ENGLISH -> "Live news ಗೆ internet connection ಬೇಕು. Connect ಮಾಡಿ ಮತ್ತೆ try ಮಾಡಿ."
         }
 
+        fun newsOffline(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            newsOffline(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).newsOffline
+        }
+
         fun newsUnavailable(mix: LanguageMix): String = when (mix) {
             LanguageMix.ENGLISH -> "I couldn't retrieve news right now. Please try again later."
             LanguageMix.HINGLISH -> "अभी news नहीं मिल पाई। थोड़ी देर बाद फिर try कीजिए।"
             LanguageMix.KANNADA_ENGLISH -> "ಈಗ news ಸಿಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಹೊತ್ತು ಆದ್ಮೇಲೆ ಮತ್ತೆ try ಮಾಡಿ."
+        }
+
+        fun newsUnavailable(
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String = if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+            newsUnavailable(mix)
+        } else {
+            AssistantReplyStrings.forLanguage(assistantLanguage).newsUnavailable
         }
 
         fun newsSummary(query: String, items: List<NewsItem>, mix: LanguageMix): String {
@@ -397,6 +616,45 @@ class ResponseFormatter(
                 LanguageMix.HINGLISH -> "$query की latest headlines यह हैं। $headlines"
                 LanguageMix.KANNADA_ENGLISH -> "$query ಬಗ್ಗೆ latest headlines ಇಲ್ಲಿವೆ. $headlines"
             }
+        }
+
+        fun newsSummary(
+            query: String,
+            items: List<NewsItem>,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String {
+            if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) return newsSummary(query, items, mix)
+            val headlines = items.take(3).joinToString(". ") { item ->
+                val summary = item.summary.take(160)
+                if (summary.isBlank() || summary.startsWith(item.title, ignoreCase = true)) item.title
+                else "${item.title}. $summary"
+            }
+            return renderReplyTemplate(
+                AssistantReplyStrings.forLanguage(assistantLanguage).newsSummary,
+                "query" to query,
+                "headlines" to headlines
+            )
+        }
+
+        fun newsHeader(
+            query: String,
+            mix: LanguageMix,
+            assistantLanguage: AssistantLanguage,
+            mirrorMixedLanguage: Boolean
+        ): String {
+            if (mirrorMixedLanguage && mix != LanguageMix.ENGLISH) {
+                return when (mix) {
+                    LanguageMix.ENGLISH -> "Latest headlines for $query:"
+                    LanguageMix.HINGLISH -> "$query की latest headlines:"
+                    LanguageMix.KANNADA_ENGLISH -> "$query ಬಗ್ಗೆ latest headlines:"
+                }
+            }
+            return renderReplyTemplate(
+                AssistantReplyStrings.forLanguage(assistantLanguage).newsSummary.substringBefore("{headlines}"),
+                "query" to query
+            ).trim()
         }
 
         fun clarifyReminderTime(mix: LanguageMix): String = when (mix) {

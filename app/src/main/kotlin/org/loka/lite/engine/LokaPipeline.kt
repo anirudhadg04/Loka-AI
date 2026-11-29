@@ -1,6 +1,7 @@
 package org.loka.lite.engine
 
 import java.time.ZoneId
+import org.loka.lite.speech.AssistantLanguage
 
 /**
  * End-to-end Stage 2 understanding pipeline: language-mix detection,
@@ -9,7 +10,8 @@ import java.time.ZoneId
 class LokaPipeline(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneId: ZoneId = ZoneId.systemDefault(),
-    private val installedAppNamesProvider: () -> List<String> = { emptyList() }
+    private val installedAppNamesProvider: () -> List<String> = { emptyList() },
+    private val assistantLanguageProvider: () -> AssistantLanguage? = { null }
 ) {
     private val intentParser = IntentParser(
         clock = clock,
@@ -29,7 +31,14 @@ class LokaPipeline(
         }
         val intents = intentParser.parseAll(cleaned, mix)
         val intent = intents.first()
-        val response = intents.joinToString(" ") { responseFormatter.format(it, mix) }
+        val response = intents.joinToString(" ") {
+            responseFormatter.format(
+                it,
+                mix,
+                assistantLanguageProvider(),
+                LanguageMixDetector.isDeliberatelyMixed(cleaned)
+            )
+        }
         return ParsedUtterance(
             originalText = cleaned,
             languageMix = mix,

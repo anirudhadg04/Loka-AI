@@ -40,12 +40,12 @@ sealed class NewsFetchResult {
  * this class has no Context, database, contacts, transcript history, or model dependency.
  */
 class RestrictedNewsGateway {
-    fun fetch(query: String): NewsFetchResult {
+    fun fetch(query: String, languageCode: String = "en-IN"): NewsFetchResult {
         val safeQuery = sanitizeQuery(query)
         if (safeQuery.isEmpty()) {
             return NewsFetchResult.Failure("", "", NewsFetchResult.Reason.EMPTY_QUERY)
         }
-        val requestUrl = buildRequestUrl(safeQuery)
+        val requestUrl = buildRequestUrl(safeQuery, languageCode)
         var currentUrl = requestUrl
         for (redirectCount in 0..MAX_REDIRECTS) {
             val connection = try {
@@ -121,12 +121,27 @@ class RestrictedNewsGateway {
             .take(MAX_QUERY_LENGTH)
             .trim()
 
-        internal fun buildRequestUrl(query: String): String {
+        internal fun buildRequestUrl(query: String, languageCode: String = "en-IN"): String {
             val safeQuery = sanitizeQuery(query)
             require(safeQuery.isNotEmpty()) { "News query is empty" }
             val encoded = URLEncoder.encode(safeQuery, StandardCharsets.UTF_8.name())
-            return "$RSS_ENDPOINT?q=$encoded&hl=en-IN&gl=IN&ceid=IN%3Aen"
+            val language = GOOGLE_NEWS_LANGUAGES[languageCode.substringBefore('-').lowercase()] ?: "en"
+            return "$RSS_ENDPOINT?q=$encoded&hl=$language-IN&gl=IN&ceid=IN%3A$language"
         }
+
+        private val GOOGLE_NEWS_LANGUAGES = mapOf(
+            "en" to "en",
+            "hi" to "hi",
+            "bn" to "bn",
+            "gu" to "gu",
+            "kn" to "kn",
+            "ml" to "ml",
+            "mr" to "mr",
+            "od" to "or",
+            "pa" to "pa",
+            "ta" to "ta",
+            "te" to "te"
+        )
 
         internal fun parseRss(feedBytes: ByteArray): List<NewsItem> {
             require(feedBytes.size <= MAX_FEED_BYTES) { "RSS feed is too large" }

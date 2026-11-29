@@ -8,6 +8,8 @@ object LanguageMixDetector {
 
     private val devanagariRegex = Regex("[\u0900-\u097F]")
     private val kannadaRegex = Regex("[\u0C80-\u0CFF]")
+    private val indianScriptRegex = Regex("[\u0900-\u0D7F]")
+    private val latinRegex = Regex("[A-Za-z]")
     private val tokenSplitter = Regex("[^\\p{L}\\p{N}]+")
 
     private val kannadaStrongMarkers = setOf(
@@ -75,6 +77,7 @@ object LanguageMixDetector {
                 in hinglishStrongMarkers -> hinglishScore += 3
                 in hinglishWeakMarkers -> hinglishScore += 1
             }
+
         }
 
         for (phrase in phraseBonusKannada) {
@@ -89,5 +92,14 @@ object LanguageMixDetector {
             hinglishScore >= 3 -> LanguageMix.HINGLISH
             else -> LanguageMix.ENGLISH
         }
+    }
+
+    fun isDeliberatelyMixed(text: String): Boolean {
+        if (text.isBlank()) return false
+        val hasIndianScript = indianScriptRegex.containsMatchIn(text)
+        val hasLatin = latinRegex.containsMatchIn(text)
+        if (hasIndianScript && hasLatin) return true
+
+        return !hasIndianScript && detect(text) in setOf(LanguageMix.HINGLISH, LanguageMix.KANNADA_ENGLISH)
     }
 }
