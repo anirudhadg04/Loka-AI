@@ -54,6 +54,22 @@ The selected assistant language controls replies and speech output. The offline 
 
 ## Build & Run
 
+### Docker Web App
+
+The Docker web app presents the same Loka actions in a desktop layout and remains usable without a secret key. Start it from the repository root:
+
+```sh
+docker compose up --build
+```
+
+Open `http://localhost:3000`. Notes, reminders, and the main screen work without `.env`. Copy `.env.example` to `.env` and add a Sarvam key only to enable AI intent planning, browser-workflow planning, and voice transcription. Without a key, the app shows a key-needed message for those features and keeps the local notebook and basic actions available.
+
+Browser voice capture records in the user's browser and sends the short audio clip to the Docker server for Saaras transcription. The browser permission is required; use `localhost` or HTTPS. The Sarvam REST speech endpoint accepts clips up to 30 seconds, and Loka stops recording at 28 seconds. Docker can open public web destinations in a new tab, but browser security prevents this web app from controlling arbitrary native desktop applications or clicking inside other websites.
+
+The Docker browser workflow planner returns ordered steps and a user-clickable final destination. It does not execute purchases, posts, messages, or other final actions automatically.
+
+### Android App
+
 - **Requirements:** **Android Studio** (or CLI) with **JDK 17**, **Gradle 8.9** (via `.\gradlew.bat`), and Android SDK Platform `35`.
 - **API Key:** Create `.env` in the repo root (already in `.gitignore`) with:
   ```env

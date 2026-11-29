@@ -4,7 +4,9 @@ const state = {
   languages: [],
   ttsEnabled: true,
   listening: false,
-  recognition: null,
+  recorder: null,
+  recordingChunks: [],
+  recordingTimer: null,
   mediaStream: null,
 };
 
@@ -28,6 +30,7 @@ const els = {
   recognizedLine: document.getElementById("recognizedLine"),
   replyText: document.getElementById("replyText"),
   extraActions: document.getElementById("extraActions"),
+  workflowSteps: document.getElementById("workflowSteps"),
   newsContainer: document.getElementById("newsContainer"),
   chatMessages: document.getElementById("chatMessages"),
   clearChatBtn: document.getElementById("clearChatBtn"),
@@ -53,10 +56,10 @@ async function init() {
     const data = await res.json();
     if (data.api_key_configured) {
       els.keyStatusBadge.classList.add("online");
-      els.keyStatusText.textContent = "Online · Sarvam AI";
+      els.keyStatusText.textContent = "AI enabled · Sarvam";
     } else {
       els.keyStatusBadge.classList.remove("online");
-      els.keyStatusText.textContent = "Offline · No Key";
+      els.keyStatusText.textContent = "Local mode";
     }
     state.languages = data.languages || [];
     renderLanguageOptions();
@@ -148,6 +151,7 @@ async function runCommand(text) {
     if (data.action === "open_snake") openSnake();
     if (data.action === "open_notes") openSheet("notesSheet");
     if (data.action === "open_reminders") openSheet("remindersSheet");
+    if (Array.isArray(data.steps)) renderWorkflow(data.steps);
   } catch {
     els.replyText.textContent = "Unable to reach Loka AI server.";
   } finally {
@@ -165,6 +169,8 @@ function renderResponse(data) {
 
   els.sourceLabel.textContent = data.source || "offline";
   els.replyText.textContent = data.reply || "";
+  els.workflowSteps.classList.add("hidden");
+  els.workflowSteps.replaceChildren();
 
   els.extraActions.innerHTML = "";
   if (data.maps_url) {
@@ -176,6 +182,16 @@ function renderResponse(data) {
     link.textContent = data.maps_label || "Open Google Maps ↗";
     els.extraActions.appendChild(link);
   }
+  (data.extra_actions || []).forEach((action) => {
+    if (!action.url || !/^https?:\/\//i.test(action.url)) return;
+    const link = document.createElement("a");
+    link.href = action.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = "action-link";
+    link.textContent = action.label || "Open page";
+    els.extraActions.appendChild(link);
+  });
 
   els.newsContainer.innerHTML = "";
   if (data.news && Array.isArray(data.news.items) && data.news.items.length > 0) {
@@ -196,6 +212,16 @@ function renderResponse(data) {
   } else {
     els.newsContainer.classList.add("hidden");
   }
+}
+
+function renderWorkflow(steps) {
+  if (!Array.isArray(steps) || !steps.length) return;
+  steps.forEach((step) => {
+    const item = document.createElement("li");
+    item.textContent = step.label || "Continue the requested task";
+    els.workflowSteps.appendChild(item);
+  });
+  els.workflowSteps.classList.remove("hidden");
 }
 
 function appendChat(role, text) {
@@ -271,94 +297,94 @@ function stopListeningUI() {
     state.mediaStream.getTracks().forEach((t) => t.stop());
     state.mediaStream = null;
   }
+  if (state.recordingTimer) {
+    clearTimeout(state.recordingTimer);
+    state.recordingTimer = null;
+  }
+  state.recorder = null;
 }
 
 async function startVoiceCapture() {
   if (state.listening) {
-    if (state.recognition) state.recognition.stop();
-    stopListeningUI();
-    els.micStatusChip.textContent = "Tap orb to speak";
+    stopRecording();
     return;
   }
 
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    // Request mic permission just to verify hardware, and guide user
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      try {
-        state.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        state.listening = true;
-        els.micBtn.classList.add("listening");
-        els.audioMeter.classList.remove("hidden");
-        els.micStatusChip.textContent = "Mic active — browser lacks SpeechRecognition; type below";
-        els.commandInput.focus();
-        setTimeout(() => {
-          stopListeningUI();
-          els.micStatusChip.textContent = "Tap orb to speak";
-        }, 3500);
-        return;
-      } catch {
-        els.micStatusChip.textContent = "Mic permission denied — type command below";
-        els.commandInput.focus();
-        return;
-      }
-    }
-    els.micStatusChip.textContent = "Voice unavailable here — type command below";
-    els.commandInput.focus();
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    els.micStatusChip.textContent = "Microphone capture needs localhost or HTTPS and a supported browser.";
     return;
   }
 
-  const rec = new SpeechRecognition();
-  rec.lang = state.language;
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-  state.recognition = rec;
-
-  rec.onstart = () => {
+  try {
+    state.mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    });
+    const candidates = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm"];
+    const mimeType = candidates.find((type) => MediaRecorder.isTypeSupported(type));
+    state.recorder = mimeType
+      ? new MediaRecorder(state.mediaStream, { mimeType })
+      : new MediaRecorder(state.mediaStream);
+    state.recordingChunks = [];
+    state.recorder.ondataavailable = (event) => {
+      if (event.data?.size) state.recordingChunks.push(event.data);
+    };
+    state.recorder.onerror = () => {
+      stopListeningUI();
+      els.micStatusChip.textContent = "Audio capture failed. Check microphone access and retry.";
+    };
+    state.recorder.onstop = uploadRecording;
+    state.recorder.start(250);
     state.listening = true;
     els.micBtn.classList.add("listening");
     els.audioMeter.classList.remove("hidden");
-    els.micStatusChip.textContent = "Listening… speak now";
-  };
+    els.micStatusChip.textContent = "Listening… tap the orb when you’re done (max 28 seconds)";
+    state.recordingTimer = setTimeout(stopRecording, 28_000);
+  } catch (error) {
+    stopListeningUI();
+    const blocked = error?.name === "NotAllowedError" || error?.name === "SecurityError";
+    els.micStatusChip.textContent = blocked
+      ? "Microphone permission is blocked. Allow it in your browser site settings."
+      : "Could not start microphone capture. Check that a microphone is connected.";
+  }
+}
 
-  rec.onresult = (event) => {
-    let transcript = "";
-    let isFinal = false;
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      transcript += event.results[i][0].transcript;
-      if (event.results[i].isFinal) isFinal = true;
-    }
+function stopRecording() {
+  if (!state.recorder || state.recorder.state === "inactive") {
+    stopListeningUI();
+    return;
+  }
+  state.listening = false;
+  els.micBtn.classList.remove("listening");
+  els.audioMeter.classList.add("hidden");
+  els.micStatusChip.textContent = "Transcribing your recording…";
+  state.recorder.stop();
+}
+
+async function uploadRecording() {
+  const recorder = state.recorder;
+  const blob = new Blob(state.recordingChunks, { type: recorder?.mimeType || "audio/webm" });
+  const mime = blob.type.toLowerCase();
+  const extension = mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
+  stopListeningUI();
+  state.recordingChunks = [];
+  if (!blob.size) {
+    els.micStatusChip.textContent = "No audio was captured. Tap the orb and try again.";
+    return;
+  }
+  try {
+    const form = new FormData();
+    form.append("file", blob, `loka-recording.${extension}`);
+    form.append("language", state.language);
+    const response = await fetch("/api/transcribe", { method: "POST", body: form });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Speech transcription failed.");
+    const transcript = (data.transcript || "").trim();
+    if (!transcript) throw new Error("No speech detected. Try speaking a little closer to the microphone.");
     els.recognizedLine.textContent = `“${transcript}”`;
     els.recognizedLine.classList.remove("hidden");
-    if (isFinal) {
-      stopListeningUI();
-      runCommand(transcript);
-    }
-  };
-
-  rec.onerror = (event) => {
-    stopListeningUI();
-    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-      els.micStatusChip.textContent = "Mic blocked — allow microphone or type below";
-    } else if (event.error === "no-speech") {
-      els.micStatusChip.textContent = "No speech heard — tap orb to retry";
-    } else {
-      els.micStatusChip.textContent = `Mic error (${event.error}) — type below`;
-    }
-  };
-
-  rec.onend = () => {
-    if (state.listening) {
-      stopListeningUI();
-      els.micStatusChip.textContent = "Tap orb to speak";
-    }
-  };
-
-  try {
-    rec.start();
-  } catch {
-    stopListeningUI();
-    els.micStatusChip.textContent = "Could not start mic — type below";
+    await runCommand(transcript);
+  } catch (error) {
+    els.micStatusChip.textContent = error.message || "Speech transcription failed. You can type your command instead.";
   }
 }
 
