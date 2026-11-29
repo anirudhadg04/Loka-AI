@@ -203,7 +203,10 @@ class LokaAccessibilityService : AccessibilityService() {
                     Thread.sleep(300L)
                     finalTarget.refresh()
                     val entered = finalTarget.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                    android.util.Log.d("LokaAccessibility", "TYPE set='$inputText' imeEnter=$entered")
+                    android.util.Log.d(
+                        "LokaAccessibility",
+                        "TYPE inputLength=${inputText?.length ?: 0} imeEnter=$entered"
+                    )
                 }
                 typed
             }

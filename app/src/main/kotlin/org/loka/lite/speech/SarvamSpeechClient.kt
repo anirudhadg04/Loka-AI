@@ -28,6 +28,16 @@ class SarvamSpeechClient(
         private const val MODE = "codemix"
         private const val LANGUAGE_AUTO = "unknown"
         private const val TIMEOUT_MS = 20_000
+
+        internal fun buildFormFields(preferredLanguageCode: String?): List<Pair<String, String>> {
+            val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: LANGUAGE_AUTO
+            val mode = if (languageCode == AssistantLanguage.ENGLISH.code) "transcribe" else MODE
+            return listOf(
+                "model" to MODEL,
+                "language_code" to languageCode,
+                "mode" to mode
+            )
+        }
     }
 
     fun transcribe(wavFile: File, preferredLanguageCode: String? = null): SarvamSttResult {
@@ -47,11 +57,9 @@ class SarvamSpeechClient(
 
                 try {
                     DataOutputStream(BufferedOutputStream(connection.outputStream)).use { out ->
-                        writeFormField(out, boundary, "model", MODEL)
-                        val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: LANGUAGE_AUTO
-                        val mode = if (languageCode == AssistantLanguage.ENGLISH.code) "transcribe" else MODE
-                        writeFormField(out, boundary, "language_code", languageCode)
-                        writeFormField(out, boundary, "mode", mode)
+                        buildFormFields(preferredLanguageCode).forEach { (name, value) ->
+                            writeFormField(out, boundary, name, value)
+                        }
                         writeFilePart(out, boundary, "file", wavFile)
                         out.writeBytes("--$boundary--\r\n")
                         out.flush()

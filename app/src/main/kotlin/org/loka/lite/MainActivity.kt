@@ -933,7 +933,6 @@ class MainActivity : Activity() {
         nluExecutor.execute {
             deviceCapabilityManager.refreshProfile()
             val result = nluRouter.process(effectiveTranscript, effectiveLangCode, isOnline = onlineAtRequest)
-            android.util.Log.d("LokaAccessibility", "NLU online=$onlineAtRequest intents=${result.intents}")
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 recordingState = RecordingState.READY
@@ -1121,7 +1120,10 @@ class MainActivity : Activity() {
         nluExecutor.execute {
             val outcome = runCatching { runUiAutomationLoop(sequence, action, service, requestedPackage) }
                 .getOrElse { error ->
-                    android.util.Log.e("LokaAccessibility", "UI automation failed", error)
+                    android.util.Log.e(
+                        "LokaAccessibility",
+                        "UI automation failed (${error.javaClass.simpleName})"
+                    )
                     UiAutomationOutcome(ResponseFormatter.uiAutomationFailed(sequence.utterance.languageMix), false)
                 }
             runOnUiThread {
@@ -1207,7 +1209,10 @@ class MainActivity : Activity() {
                 try {
                     sarvamClient!!.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
                 } catch (err: Exception) {
-                    android.util.Log.w("LokaAccessibility", "Planner step failed (${err.message}); retrying once on fresh snapshot")
+                    android.util.Log.w(
+                        "LokaAccessibility",
+                        "Planner step failed (${err.javaClass.simpleName}); retrying once on fresh snapshot"
+                    )
                     val fresh = service.captureScreenNodes()
                     if (fresh != null) {
                         activeSnapshot = fresh
@@ -1239,7 +1244,7 @@ class MainActivity : Activity() {
             } else rawPlan
             android.util.Log.d(
                 "LokaAccessibility",
-                "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} inputPresent=${plan.inputText != null} reason=${plan.reason}"
+                "Step ${run.steps + 1} plan status=${plan.status} action=${plan.actionType} node=${plan.nodeId} inputPresent=${plan.inputText != null}"
             )
             if (uiAutomationCancelRequested) {
                 return UiAutomationOutcome(ResponseFormatter.uiAutomationCancelled(sequence.utterance.languageMix), false)
@@ -1270,8 +1275,7 @@ class MainActivity : Activity() {
 
             var node = plan.nodeId?.let { id -> snapshot.nodes.firstOrNull { it.id == id } }
             if (UiAutomationPolicy.isUserFinalAction(action.instruction, plan, node)) {
-                val finalControl = listOfNotNull(node?.text, node?.resourceId, node?.hint).firstOrNull(String::isNotBlank)
-                android.util.Log.i("LokaAccessibility", "Leaving final user action for user: ${finalControl ?: "send/submit control"}")
+                android.util.Log.i("LokaAccessibility", "Leaving final user action for user")
                 return UiAutomationOutcome(
                     ResponseFormatter.uiAutomationFinalActionReady(sequence.utterance.languageMix),
                     true,
@@ -1292,7 +1296,7 @@ class MainActivity : Activity() {
                     val hintMsg = if (plan.actionType == UiActionType.CLICK && node?.editable == true) {
                         "Node ${plan.nodeId} is an already-open editable input! Use action=TYPE with input_text instead of CLICK."
                     } else {
-                        "Node ${plan.nodeId} (${node?.text ?: ""}) was ALREADY executed and did not change the screen. Pick a DIFFERENT control or use TYPE."
+                        "Node ${plan.nodeId} was already executed without a screen change. Pick a different control or use TYPE."
                     }
                     history += "Step ${run.steps}: $hintMsg"
                     continue
@@ -1360,12 +1364,8 @@ class MainActivity : Activity() {
             android.util.Log.d("LokaAccessibility", "Step ${run.steps + 1} executed=$succeeded outcome=$outcome nextPkg=${nextSnapshot?.packageName}")
             run.record(UiActionRecord(run.steps + 1, snapshot.fingerprint, plan.actionType, plan.nodeId, outcome,
                 nextSnapshot?.fingerprint))
-            val targetLabel = target?.text?.takeIf(String::isNotBlank) ?: target?.hint?.takeIf(String::isNotBlank) ?: target?.resourceId ?: "node"
-            val parentContext = target?.parentText?.takeIf(String::isNotBlank)?.let { " inside '$it'" }.orEmpty()
-            val regionContext = target?.region?.let { " in the $it area" }.orEmpty()
             val typedPart = plan.inputText?.let { " [text entered]" }.orEmpty()
-            val reasonPart = plan.reason.takeIf(String::isNotBlank)?.let { " [$it]" }.orEmpty()
-            history += "Step ${run.steps}: ${plan.actionType}$typedPart on '$targetLabel' (#${plan.nodeId ?: -1})$parentContext$regionContext$reasonPart -> $outcome."
+            history += "Step ${run.steps}: ${plan.actionType}$typedPart on node ${plan.nodeId ?: -1} -> $outcome."
             if (nextSnapshot != null) snapshot = nextSnapshot
         }
         return if (uiAutomationCancelRequested) {
@@ -1517,6 +1517,7 @@ class MainActivity : Activity() {
                         gatewayLogToggleButton.visibility = View.VISIBLE
                         gatewayLogText.text = "Query sent: ${result.query}\nURL sent: ${result.requestUrl}"
                         showNewsItems(result.items, result.query)
+                        // Retrieved content is presentation-only; never feed it back into NLU or action routing.
                         sequence.responses += ResponseFormatter.newsSummary(
                             result.query,
                             result.items,

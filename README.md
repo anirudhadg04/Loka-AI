@@ -56,6 +56,7 @@ LOKA Lite detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_EN
   ```env
   SARVAM_API_KEY=your_key_here
   ```
+  This key is embedded in the APK through `BuildConfig`; `.env` prevents committing it but does not protect it from APK extraction. Use only a restricted development key, and do not distribute builds containing a personal key.
 - **Verify Unit Tests & Debug APK (PowerShell):**
   ```powershell
   $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot"

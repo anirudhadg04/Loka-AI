@@ -28,7 +28,14 @@ class SarvamNluClient(
     override fun understand(transcript: String, localDateTime: String): ParsedUtterance {
         require(apiKey.isNotBlank() || backupApiKey.isNotBlank()) { "Sarvam API key is missing" }
         require(transcript.isNotBlank()) { "Transcript is empty" }
-        val payload = JSONObject()
+        val payload = buildUnderstandingPayload(transcript, localDateTime)
+
+        val response = postChatCompletion(payload, 12_000, 25_000, "Sarvam NLU")
+        return SarvamNluResponseParser.parseCompletion(response)
+    }
+
+    internal fun buildUnderstandingPayload(transcript: String, localDateTime: String): JSONObject =
+        JSONObject()
             .put("model", model)
             .put("temperature", 0.1)
             .put("max_tokens", 800)
@@ -36,10 +43,6 @@ class SarvamNluClient(
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", systemPrompt(localDateTime)))
                 .put(JSONObject().put("role", "user").put("content", UiAutomationPolicy.sanitizeGoalForPlanner(transcript))))
-
-        val response = postChatCompletion(payload, 12_000, 25_000, "Sarvam NLU")
-        return SarvamNluResponseParser.parseCompletion(response)
-    }
 
     /** Multi-turn conversational reply used only by the opt-in Chat tab (actions remain stateless). */
     fun chat(history: List<Pair<String, String>>, userMessage: String, localDateTime: String): String {

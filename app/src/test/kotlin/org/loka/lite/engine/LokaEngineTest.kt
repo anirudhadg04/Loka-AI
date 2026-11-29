@@ -312,6 +312,31 @@ class LokaEngineTest {
     }
 
     @Test
+    fun offlineModeKeepsLocalActionsAndNewsFallbackOffTheRemoteNluPath() {
+        var calls = 0
+        val router = DynamicNluRouter(
+            pipeline,
+            NluUnderstandingClient { _, _ ->
+                calls++
+                error("remote NLU must not be called while offline")
+            }
+        ) { fixedNow }
+
+        val note = router.process("Remember buy milk", isOnline = false)
+        val reminder = router.process("Remind me to call Mom tomorrow at 10", isOnline = false)
+        val news = router.process("What's happening in Bengaluru today?", isOnline = false)
+
+        assertTrue(note.intent is LokaIntent.SaveNote)
+        assertTrue(reminder.intent is LokaIntent.CreateReminder)
+        assertTrue(news.intent is LokaIntent.GetNews)
+        assertEquals(
+            "Live news needs an internet connection. Please reconnect and try again.",
+            ResponseFormatter.newsOffline(news.languageMix)
+        )
+        assertEquals(0, calls)
+    }
+
+    @Test
     fun sarvamNluRouterReturnsValidatedRemoteResultWhenAvailable() {
         val remote = ParsedUtterance(
             originalText = "",
