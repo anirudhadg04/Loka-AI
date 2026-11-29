@@ -361,18 +361,118 @@ function checkDueReminders() {
 
 /* ---------- voice ---------- */
 
+/* Like the phone: with a Sarvam key, voice goes to Sarvam speech-to-text; without one, the
+   browser's own recognizer is the fallback, and if that can't run we say the key is not set. */
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognizer = null;
+let recording = null;
+
+function keyMissingMessage() {
+  return (state.replies && state.replies.apiKeyMissing) || state.status?.apiKeyMessage
+    || "API key not configured. Please add your key to enable this feature.";
+}
+
+function showVoiceKeyMissing() {
+  const message = keyMissingMessage();
+  $("responseText").textContent = message;
+  $("transcript").hidden = true;
+  toast(message);
+  $("composerInput").focus();
+}
 
 function toggleListening() {
   if (state.busy) return;
+  if (recording) { recording.stop(); return; }
   if (recognizer) { recognizer.stop(); return; }
-  if (!Recognition) {
-    toast("Voice input needs a browser with speech recognition (Chrome or Edge). You can type instead.");
-    $("composerInput").focus();
+  window.speechSynthesis?.cancel();
+  if (state.status?.apiKeyConfigured) { startSarvamRecording(); return; }
+  if (!Recognition) { showVoiceKeyMissing(); return; }
+  startBrowserRecognition();
+}
+
+async function startSarvamRecording() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    toast("Microphone permission was denied. You can type instead.");
     return;
   }
-  window.speechSynthesis?.cancel();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  const source = ctx.createMediaStreamSource(stream);
+  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  processor.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(processor);
+  processor.connect(ctx.destination);
+  const autoStop = setTimeout(() => recording?.stop(), 30000);
+
+  recording = {
+    stop: async () => {
+      clearTimeout(autoStop);
+      recording = null;
+      processor.disconnect();
+      source.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      const wav = encodeWav(chunks, ctx.sampleRate, 16000);
+      ctx.close();
+      await transcribeWithSarvam(wav);
+    },
+  };
+  setMic("listening");
+}
+
+async function transcribeWithSarvam(wav) {
+  state.busy = true;
+  setMic("working");
+  let data = {};
+  try {
+    const res = await fetch(`/api/transcribe?language=${encodeURIComponent(state.language)}`, {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav" },
+      body: wav,
+    });
+    data = await res.json().catch(() => ({}));
+  } catch {
+    data = { error: "I couldn't transcribe that. Please try again or type your command." };
+  }
+  state.busy = false;
+  setMic("ready");
+  if (data.apiKeyMissing) showVoiceKeyMissing();
+  else if (data.transcript) await runCommand(data.transcript, true);
+  else toast(data.error || "I couldn't hear anything. Please try again.");
+}
+
+/** Downsamples Float32 mic audio to 16 kHz mono and wraps it as 16-bit PCM WAV for Sarvam Saaras. */
+function encodeWav(chunks, inputRate, outputRate) {
+  const length = chunks.reduce((n, c) => n + c.length, 0);
+  const input = new Float32Array(length);
+  let offset = 0;
+  for (const c of chunks) { input.set(c, offset); offset += c.length; }
+  const ratio = inputRate / outputRate;
+  const samples = Math.floor(input.length / ratio);
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (pos, s) => { for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF"); view.setUint32(4, 36 + samples * 2, true); writeStr(8, "WAVE");
+  writeStr(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, outputRate, true); view.setUint32(28, outputRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  writeStr(36, "data"); view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) {
+    // Average the source samples that fall into this output sample (simple low-pass + decimate).
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += input[j];
+    const s = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function startBrowserRecognition() {
   recognizer = new Recognition();
   recognizer.lang = speechCode();
   recognizer.interimResults = true;
@@ -389,7 +489,12 @@ function toggleListening() {
   };
   recognizer.onerror = (event) => {
     if (event.error === "not-allowed") toast("Microphone permission was denied. You can type instead.");
-    else if (event.error !== "no-speech" && event.error !== "aborted") toast(`Voice input error: ${event.error}`);
+    else if (event.error === "audio-capture") toast("No microphone was found. You can type instead.");
+    else if (event.error !== "no-speech" && event.error !== "aborted") {
+      // The browser's speech service is unavailable ("network", "service-not-allowed", …):
+      // the reliable voice path is Sarvam, which needs a key.
+      showVoiceKeyMissing();
+    }
   };
   recognizer.onend = () => {
     recognizer = null;
