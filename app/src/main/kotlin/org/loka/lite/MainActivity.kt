@@ -2052,14 +2052,24 @@ class MainActivity : Activity() {
         if (items.isEmpty()) return
         val language = selectedAssistantLanguage
         val requestGeneration = ++newsTranslationGeneration
-        showNewsItems(displayedNewsItems.ifEmpty { items }, uiCopy().newsTranslating)
+        val client = sarvamClient
+        // Without a key the original headlines are shown; non-English users are told a key is needed.
+        val keyMissingNote = if (client == null && language != AssistantLanguage.ENGLISH) {
+            org.loka.lite.speech.AssistantReplyStrings.forLanguage(language).apiKeyMissing
+        } else {
+            null
+        }
+        showNewsItems(displayedNewsItems.ifEmpty { items }, if (client == null) keyMissingNote else uiCopy().newsTranslating)
 
         newsExecutor.execute {
-            val translationResult = try {
-                val client = sarvamClient ?: throw IllegalStateException("Sarvam API key is missing")
-                Result.success(client.translateNewsItems(items, language))
-            } catch (error: Exception) {
-                Result.failure(error)
+            val translationResult = if (client == null) {
+                Result.success(items)
+            } else {
+                try {
+                    Result.success(client.translateNewsItems(items, language))
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
             }
             translationResult.exceptionOrNull()?.let { error ->
                 android.util.Log.w("LokaAI", "News translation failed: ${error.javaClass.simpleName}", error)
@@ -2076,18 +2086,19 @@ class MainActivity : Activity() {
                 displayedNewsItems = translatedItems ?: items
                 showNewsItems(
                     displayedNewsItems,
-                    if (translatedItems == null) uiCopy().newsTranslationUnavailable else null
+                    keyMissingNote ?: if (translatedItems == null) uiCopy().newsTranslationUnavailable else null
                 )
                 val sequence = latestNewsSequence
                 val responseIndex = latestNewsResponseIndex
                 val response = translatedItems?.let {
-                    ResponseFormatter.newsSummary(
+                    val summary = ResponseFormatter.newsSummary(
                         query,
                         it,
                         sequence?.utterance?.languageMix ?: LanguageMix.ENGLISH,
                         language,
                         sequence?.let(::isDeliberatelyMixed) ?: false
                     )
+                    if (keyMissingNote != null) "$summary $keyMissingNote" else summary
                 } ?: uiCopy().newsTranslationUnavailable
                 if (sequence != null && responseIndex != null) {
                     when {
@@ -3152,8 +3163,8 @@ class MainActivity : Activity() {
         }
         val client = sarvamClient
         if (!isOnline || client == null) {
-            val offlineMsg = org.loka.lite.speech.AssistantReplyStrings
-                .forLanguage(selectedAssistantLanguage).chatOffline
+            val replies = org.loka.lite.speech.AssistantReplyStrings.forLanguage(selectedAssistantLanguage)
+            val offlineMsg = if (client == null) replies.apiKeyMissing else replies.chatOffline
             Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
             if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
             return

@@ -124,7 +124,7 @@ class AssistantService(
             return safetyResponse(message, level, request.language)
         }
         val client = sarvamFactory(request.language)
-            ?: return JSONObject().put("apiKeyMissing", true).put("reply", API_KEY_MISSING)
+            ?: return JSONObject().put("apiKeyMissing", true).put("reply", replyCopy(request.language).apiKeyMissing)
         val reply = runCatching {
             client.chat(
                 request.history.takeLast(12),
@@ -252,7 +252,7 @@ class AssistantService(
                         runCatching { sarvam.translateNewsItems(items, language) }
                             .getOrElse { note = copy.newsTranslationUnavailable; items }
                     } else {
-                        note = "$API_KEY_MISSING (${copy.newsTranslationUnavailable})"
+                        note = replyCopy(language).apiKeyMissing
                         items
                     }
                 }
@@ -261,7 +261,8 @@ class AssistantService(
                     .put("requestUrl", result.requestUrl)
                     .put("items", JSONArray(items.map { it.toJson() }))
                     .putOpt("note", note)
-                json to ResponseFormatter.newsSummary(result.query, items, mix, language, mirrored)
+                val summary = ResponseFormatter.newsSummary(result.query, items, mix, language, mirrored)
+                json to (if (sarvam == null && note != null) "$summary $note" else summary)
             }
             is NewsFetchResult.Failure -> {
                 val replyText = if (result.reason == NewsFetchResult.Reason.NETWORK) {
@@ -360,7 +361,9 @@ class AssistantService(
     private fun replyCopy(language: AssistantLanguage) = org.loka.lite.speech.AssistantReplyStrings.forLanguage(language)
 
     companion object {
-        const val API_KEY_MISSING = "API key not configured. Please add your key to enable this feature."
+        /** English wording; every language's version lives in the app's AssistantReplyStrings.apiKeyMissing. */
+        val API_KEY_MISSING: String =
+            org.loka.lite.speech.AssistantReplyStrings.forLanguage(AssistantLanguage.ENGLISH).apiKeyMissing
         private const val MAX_INPUT = 500
         private const val MAX_NEWS = 10
         private val INTENT_TIME = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
