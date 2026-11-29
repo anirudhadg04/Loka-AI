@@ -164,7 +164,7 @@ class MainActivity : Activity() {
     private lateinit var transcriptText: TextView
     private lateinit var intentSummaryText: TextView
     private lateinit var responseText: TextView
-    private lateinit var stopSpeechButton: Button
+    private lateinit var stopSpeechButton: ImageButton
     private lateinit var newsResultsLayout: LinearLayout
     private lateinit var notesButton: Button
     private lateinit var gatewayLogToggleButton: Button
@@ -512,18 +512,7 @@ class MainActivity : Activity() {
             setTextColor(getColor(R.color.loka_navy))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        stopSpeechButton = Button(this).apply {
-            text = "■"
-            textSize = 17f
-            isAllCaps = false
-            minWidth = 0
-            minHeight = 0
-            setPadding(0, 0, 0, 0)
-            setTextColor(android.graphics.Color.WHITE)
-            background = roundedSurface(android.graphics.Color.rgb(205, 45, 55), dp(8))
-            contentDescription = "Stop Loka's voice"
-            setOnClickListener { voiceResponder.stop() }
-        }
+        stopSpeechButton = createSpeechStopButton()
         val responseRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1563,13 +1552,20 @@ class MainActivity : Activity() {
         }
 
         if (items.size > 3) {
-            val viewMoreButton = Button(this).apply {
-                text = "View more (${items.size.coerceAtMost(10)})"
-                isAllCaps = false
+            val viewMoreButton = TextView(this).apply {
+                text = "View all ${items.size.coerceAtMost(10)} stories   ›"
+                textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(getColor(R.color.loka_teal_dark))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = roundedSurface(0x227C6AFF, dp(999))
+                isClickable = true
+                isFocusable = true
                 setOnClickListener { showMoreNewsDialog(items.take(10), query) }
             }
-            newsResultsLayout.addView(viewMoreButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
+            newsResultsLayout.addView(viewMoreButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
             })
         }
     }
@@ -1578,8 +1574,9 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = roundedSurface(0x147F8CFF, dp(16))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = roundedSurface(getColor(R.color.loka_surface_alt), dp(18))
+            elevation = dp(2).toFloat()
             isClickable = item.articleUrl != null
             isFocusable = item.articleUrl != null
             contentDescription = buildString {
@@ -1589,22 +1586,29 @@ class MainActivity : Activity() {
                 if (item.articleUrl != null) append(" Open article.")
             }
             item.articleUrl?.let { articleUrl -> setOnClickListener { openNewsArticle(articleUrl) } }
+            if (item.articleUrl != null) {
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+                    null,
+                    null
+                )
+            }
         }
         val image = ImageView(this).apply {
             setImageResource(android.R.drawable.ic_menu_gallery)
             setColorFilter(getColor(R.color.loka_muted))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setBackgroundColor(0x223F526B)
+            setBackgroundColor(getColor(R.color.loka_surface))
             contentDescription = "News image for ${item.title}"
             clipToOutline = true
-            background = roundedSurface(0x223F526B, dp(12))
+            background = roundedSurface(getColor(R.color.loka_surface), dp(12))
         }
-        row.addView(image, LinearLayout.LayoutParams(dp(112), dp(96)).apply { rightMargin = dp(12) })
+        row.addView(image, LinearLayout.LayoutParams(dp(96), dp(96)).apply { rightMargin = dp(14) })
 
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         details.addView(TextView(this).apply {
             text = "${index + 1}. ${item.title}"
-            textSize = 15f
+            textSize = 15.5f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(getColor(R.color.loka_navy))
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -1612,19 +1616,20 @@ class MainActivity : Activity() {
         if (item.summary.isNotBlank()) {
             details.addView(TextView(this).apply {
                 text = item.summary
-                textSize = 14f
-                setTextColor(getColor(R.color.loka_navy))
-                setPadding(0, dp(4), 0, 0)
+                textSize = 13f
+                setTextColor(getColor(R.color.loka_muted))
+                setPadding(0, dp(5), 0, 0)
                 setLineSpacing(dp(2).toFloat(), 1f)
             }, matchWidthWrap())
         }
         if (item.source.isNotBlank()) {
             details.addView(TextView(this).apply {
-                text = item.source
+                text = if (item.articleUrl != null) "${item.source}  ↗" else item.source
                 textSize = 11f
-                setTextColor(getColor(R.color.loka_muted))
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                background = roundedSurface(0x147F8CFF, dp(999))
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(getColor(R.color.loka_teal_dark))
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                background = roundedSurface(0x227C6AFF, dp(999))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
             })
@@ -1646,43 +1651,89 @@ class MainActivity : Activity() {
         return row
     }
 
+    private fun createSpeechStopButton(): ImageButton = ImageButton(this).apply {
+        setImageResource(R.drawable.ic_stop)
+        imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+        scaleType = ImageView.ScaleType.CENTER
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        background = getDrawable(R.drawable.loka_stop_button)
+        contentDescription = "Stop Loka's voice"
+        setOnClickListener { voiceResponder.stop() }
+    }
+
     private fun showMoreNewsDialog(items: List<NewsItem>, query: String) {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, dp(16), dp(8))
+            setPadding(dp(16), dp(8), dp(16), dp(6))
         }
-        val stopButton = Button(this).apply {
-            text = "■"
-            textSize = 17f
-            isAllCaps = false
-            minWidth = 0
-            minHeight = 0
-            setPadding(0, 0, 0, 0)
-            setTextColor(android.graphics.Color.WHITE)
-            background = roundedSurface(android.graphics.Color.rgb(205, 45, 55), dp(8))
-            contentDescription = "Stop Loka's voice"
-            setOnClickListener { voiceResponder.stop() }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        content.addView(stopButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-            bottomMargin = dp(8)
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heading.addView(TextView(this).apply {
+            text = "More news"
+            textSize = 20f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_navy))
+        }, matchWidthWrap())
+        heading.addView(TextView(this).apply {
+            text = query
+            textSize = 13f
+            setTextColor(getColor(R.color.loka_muted))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(3), 0, 0)
+        }, matchWidthWrap())
+        header.addView(heading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
         })
+        header.addView(TextView(this).apply {
+            text = "${items.size.coerceAtMost(10)} stories"
+            textSize = 11f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.loka_teal_dark))
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = roundedSurface(0x227C6AFF, dp(999))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(8)
+        })
+        header.addView(createSpeechStopButton(), LinearLayout.LayoutParams(dp(42), dp(42)))
+        content.addView(header, matchWidthWrap())
+        content.addView(TextView(this).apply {
+            text = "Tap a story to open its source"
+            textSize = 12f
+            setTextColor(getColor(R.color.loka_muted))
+            setPadding(0, dp(8), 0, dp(12))
+        }, matchWidthWrap())
+        content.addView(View(this).apply {
+            setBackgroundColor(0x22FFFFFF)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            bottomMargin = dp(12)
+        })
+
         val cards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         items.take(10).forEachIndexed { index, item ->
             cards.addView(createNewsCard(item, index), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(9)
             })
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
+            clipToPadding = false
             addView(cards, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, minOf(dp(560), (resources.displayMetrics.heightPixels * 0.68f).toInt())))
+        content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, minOf(dp(520), (resources.displayMetrics.heightPixels * 0.58f).toInt())))
 
-        AlertDialog.Builder(this)
-            .setTitle("News · $query")
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(content)
             .setPositiveButton("Close", null)
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            styleLokaDialog(dialog)
+            dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.show()
     }
 
     private fun openNewsArticle(url: String) {
