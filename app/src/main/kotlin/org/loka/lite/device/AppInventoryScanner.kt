@@ -35,7 +35,15 @@ class AppInventoryScanner(private val context: Context) {
             if (pkg == context.packageName || entriesByPackage.containsKey(pkg)) continue
 
             val label = info.loadLabel(pm)?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: continue
-            val isSystem = (activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val appInfo = activityInfo.applicationInfo
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            @Suppress("DEPRECATION")
+            val isLegacyGame = (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+            val osCategory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appInfo.category
+            } else {
+                ApplicationInfo.CATEGORY_UNDEFINED
+            }
 
             val supportsSearch = canResolve(
                 pm,
@@ -58,7 +66,15 @@ class AppInventoryScanner(private val context: Context) {
                 supportsSearchIntent = supportsSearch,
                 supportsWebUrls = supportsWeb,
                 supportsGeoUrls = supportsGeo,
-                isSystemApp = isSystem
+                isSystemApp = isSystem,
+                category = AppCategorizer.categorize(
+                    packageName = pkg,
+                    appName = label,
+                    osCategory = osCategory,
+                    isLegacyGame = isLegacyGame,
+                    supportsGeoUrls = supportsGeo,
+                    supportsWebUrls = supportsWeb
+                )
             )
         }
         return filterDiscoverableEntries(entriesByPackage.values.toList())

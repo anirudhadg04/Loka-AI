@@ -12,7 +12,7 @@ import android.speech.SpeechRecognizer
 import org.loka.lite.BuildConfig
 import java.util.concurrent.Executors
 
-/** Push-to-talk transcription using Sarvam AI Saaras v4 as the only speech recognizer. */
+/** Push-to-talk transcription using Loka AI Saaras v4 as the only speech recognizer. */
 class SpeechToTextManager(
     private val context: Context,
     private val onPartialTranscript: (String) -> Unit,
@@ -35,7 +35,7 @@ class SpeechToTextManager(
     fun isAvailable(): Boolean = sarvamClient != null || SpeechRecognizer.isRecognitionAvailable(context)
 
     fun describeAvailability(): String = if (isAvailable()) {
-        if (sarvamClient != null) "Sarvam AI Saaras v4 · Android offline fallback"
+        if (sarvamClient != null) "Loka AI Saaras v4 · Android offline fallback"
         else "Sarvam API key missing · Android offline fallback"
     } else {
         "Speech recognition is unavailable on this device"
@@ -52,11 +52,11 @@ class SpeechToTextManager(
 
         val client = sarvamClient
         if (client == null) {
-            onRecognitionError("Sarvam AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
+            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
             return
         }
         if (!isOnline) {
-            onRecognitionError("Sarvam AI needs an internet connection. Reconnect and try again.")
+            onRecognitionError("Loka AI needs an internet connection. Reconnect and try again.")
             return
         }
         if (!wavRecorder.start()) {
@@ -67,7 +67,7 @@ class SpeechToTextManager(
         activeRecording = true
         activeSarvamSession = true
         awaitingResult = true
-        onPartialTranscript("Listening for Sarvam AI…")
+        onPartialTranscript("Listening for Loka AI…")
     }
 
     fun stopListening() {
@@ -97,11 +97,11 @@ class SpeechToTextManager(
         if (client == null) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Sarvam AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
+            onRecognitionError("Loka AI is not configured. Add SARVAM_API_KEY and rebuild the app.")
             return
         }
 
-        onPartialTranscript("Transcribing with Sarvam AI…")
+        onPartialTranscript("Transcribing with Loka AI…")
         val requestLanguageCode = activePreferredLanguageCode
         try {
             networkExecutor.execute {
@@ -111,7 +111,7 @@ class SpeechToTextManager(
                         if (!awaitingResult) return@post
                         awaitingResult = false
                         if (result.transcript.isBlank()) {
-                            onRecognitionError("Sarvam AI did not detect speech. Tap to try again.")
+                            onRecognitionError("Loka AI did not detect speech. Tap to try again.")
                         } else {
                             onFinalTranscript(result.transcript, result.languageCode)
                         }
@@ -120,14 +120,14 @@ class SpeechToTextManager(
                     mainHandler.post {
                         if (!awaitingResult) return@post
                         awaitingResult = false
-                        onRecognitionError(e.message ?: "Sarvam AI transcription failed. Please try again.")
+                        onRecognitionError(e.message ?: "Loka AI transcription failed. Please try again.")
                     }
                 }
             }
         } catch (_: Exception) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Sarvam AI could not be reached. Please try again.")
+            onRecognitionError("Loka AI could not be reached. Please try again.")
         }
     }
 
@@ -228,7 +228,7 @@ class SpeechToTextManager(
                 SpeechRecognizer.ERROR_NO_MATCH -> "I couldn't hear a clear command. Tap to try again."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap to talk when you're ready."
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    "Offline speech recognition failed. Reconnect and use Sarvam AI, or try again."
+                    "Offline speech recognition failed. Reconnect and use Loka AI, or try again."
                 else -> "Speech recognition failed (code $error). Please try again."
             })
         }

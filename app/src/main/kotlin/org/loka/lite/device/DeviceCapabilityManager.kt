@@ -3,6 +3,7 @@ package org.loka.lite.device
 import android.content.Context
 import android.os.Build
 import org.loka.lite.BuildConfig
+import org.loka.lite.actions.CapabilityResolver
 
 /**
  * Constructs and maintains the current device capability profile dynamically from
@@ -23,6 +24,9 @@ class DeviceCapabilityManager(
         }
         return refreshProfile()
     }
+
+    fun domainSummaries(forceRefresh: Boolean = false): Map<AppCategory, DomainAccessSummary> =
+        CapabilityResolver().resolveAllDomains(currentProfile(forceRefresh))
 
     fun refreshProfile(accessibilityEnabledOverride: Boolean? = null): DeviceProfile {
         val permissions = permissionStateManager.snapshot(accessibilityEnabledOverride)
@@ -52,6 +56,13 @@ class DeviceCapabilityManager(
             installedApps: List<InstalledAppEntry>
         ): DeviceProfile {
             val filteredApps = AppInventoryScanner.filterDiscoverableEntries(installedApps)
+                .map { entry ->
+                    if (entry.category == AppCategory.OTHER) {
+                        entry.copy(category = AppCategorizer.categorize(entry))
+                    } else {
+                        entry
+                    }
+                }
             val methods = buildSet {
                 add(ExecutionMethod.INTEGRATION_API)
                 add(ExecutionMethod.ANDROID_INTENT)

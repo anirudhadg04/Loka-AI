@@ -34,7 +34,7 @@ LOKA Lite detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_EN
 
 ## Hybrid Online / Offline Architecture & Privacy Disclosure
 
-- **Online Voice & NLU (Stateless Sarvam AI):**
+- **Online Voice & NLU (Stateless Loka AI):**
   - **STT:** `saaras:v4` (`mode="codemix"`) receives only an ephemeral 16 kHz WAV clip and uses the selected supported language, then deletes the clip immediately after transcription.
   - **NLU:** `sarvam-105b-conversations` receives only the single transcribed sentence and current date/time—never local notes, reminders, contacts, or conversation history—and returns a strictly allowlisted JSON intent + mirrored reply.
   - **TTS:** `bulbul:v3` speaks responses aloud in the selected supported language and deletes the temporary playback WAV immediately.
@@ -45,7 +45,7 @@ LOKA Lite detects the spoken language mix (`ENGLISH`, `HINGLISH`, or `KANNADA_EN
 - **Restricted News Gateway:** Live-news requests send only the sanitized `GetNews.query` to a fixed HTTPS Google News RSS endpoint. The gateway cannot access contacts, notes, reminders, conversation history, or arbitrary URLs. RSS XML is size-limited and parsed with DTD/external entities disabled; extracted headlines/summaries go directly to the UI/TTS and never return to NLU or action parsing. The optional Gateway Log shows the sanitized query and exact URL requested.
 
 > [!IMPORTANT]
-> **Transparency Note:** Online speech transcription, NLU, and TTS use Sarvam AI's HTTPS APIs (`api.sarvam.ai`). Do not claim speech processing is 100% local while online mode is active; local-only execution applies to storage, device actions, and the offline fallback path.
+> **Transparency Note:** Online speech transcription, NLU, and TTS use Loka AI's HTTPS APIs (`api.sarvam.ai`). Do not claim speech processing is 100% local while online mode is active; local-only execution applies to storage, device actions, and the offline fallback path.
 
 ---
 

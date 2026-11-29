@@ -1,7 +1,7 @@
 # Stage 2–3 Fix: Dynamic Multilingual NLU & Natural Replies (Sarvam Chat)
 
 ## 1. Problem Statement
-At the time this fix was proposed, **Sarvam AI** was only used for:
+At the time this fix was proposed, **Loka AI** was only used for:
 - **Ears (STT):** `saaras:v4` (`https://api.sarvam.ai/speech-to-text`)
 - **Mouth (TTS):** `bulbul:v3` (`https://api.sarvam.ai/text-to-speech`)
 

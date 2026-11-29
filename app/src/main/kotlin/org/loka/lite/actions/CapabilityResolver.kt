@@ -1,9 +1,12 @@
 package org.loka.lite.actions
 
 import org.loka.lite.accessibility.UiAutomationPolicy
+import org.loka.lite.device.AppCategory
 import org.loka.lite.device.AppInventoryScanner
 import org.loka.lite.device.DeviceProfile
 import org.loka.lite.device.DistributionPolicy
+import org.loka.lite.device.DomainAccessStatus
+import org.loka.lite.device.DomainAccessSummary
 import org.loka.lite.device.ExecutionMethod
 import org.loka.lite.device.InstalledAppEntry
 import org.loka.lite.engine.LokaIntent
@@ -92,6 +95,95 @@ class CapabilityResolver {
                 reason = "Conversational or clarification response."
             )
         }
+    }
+
+    fun resolveAllDomains(profile: DeviceProfile): Map<AppCategory, DomainAccessSummary> {
+        val deviceCapabilities = AppCapabilityRegistry.capabilitiesForDevice(profile)
+        return AppCategory.entries.associateWith { category ->
+            resolveDomainAccess(category, profile, deviceCapabilities)
+        }
+    }
+
+    fun resolveDomainAccess(
+        category: AppCategory,
+        profile: DeviceProfile,
+        capabilities: List<AppCapability> = AppCapabilityRegistry.capabilitiesForDevice(profile)
+    ): DomainAccessSummary {
+        val apps = profile.appsInCategory(category)
+        if (apps.isEmpty()) {
+            return DomainAccessSummary(
+                category = category,
+                status = DomainAccessStatus.NO_APPS_INSTALLED,
+                apps = emptyList(),
+                launchReadyApps = emptyList(),
+                actionReadyApps = emptyList(),
+                restrictedApps = emptyList(),
+                availableExecutionMethods = emptySet()
+            )
+        }
+
+        val granted = profile.permissions.grantedRuntimePermissions
+        val launchReadyApps = mutableListOf<InstalledAppEntry>()
+        val actionReadyApps = mutableListOf<InstalledAppEntry>()
+        val restrictedApps = mutableListOf<InstalledAppEntry>()
+        val missingPermissions = linkedSetOf<String>()
+        val availableMethods = linkedSetOf<ExecutionMethod>()
+        var needsAccessibility = false
+
+        for (app in apps) {
+            if (app.supportsLaunch) {
+                launchReadyApps += app
+                availableMethods += ExecutionMethod.ANDROID_INTENT
+            }
+            val isSensitive = UiAutomationPolicy.isSensitivePackage(app.packageName) ||
+                UiAutomationPolicy.isSensitiveTargetName(app.appName)
+            if (isSensitive) {
+                restrictedApps += app
+            }
+
+            val appCaps = capabilities.filter {
+                it.appPackage.equals(app.packageName, ignoreCase = true) && it.capabilityId != "app.launch"
+            }
+            var appHasReadyAction = false
+            for (cap in appCaps) {
+                val capMissingPerms = cap.requiredPermissions - granted
+                missingPermissions += capMissingPerms
+                val policyAllowed = profile.distributionPolicy !in cap.availability.disallowedPolicies
+                val accessibilityOk = !cap.availability.requiresAccessibility || profile.permissions.accessibilityServiceEnabled
+                if (cap.availability.requiresAccessibility && !profile.permissions.accessibilityServiceEnabled &&
+                    profile.distributionPolicy != DistributionPolicy.PLAY_STORE && !isSensitive
+                ) {
+                    needsAccessibility = true
+                }
+                val supportedMethods = cap.executionMethods.filter { it in profile.availableExecutionMethods }
+                availableMethods += supportedMethods
+                if (policyAllowed && accessibilityOk && capMissingPerms.isEmpty() && supportedMethods.isNotEmpty()) {
+                    appHasReadyAction = true
+                }
+            }
+            if (appHasReadyAction) {
+                actionReadyApps += app
+            }
+        }
+
+        val status = when {
+            launchReadyApps.isNotEmpty() || actionReadyApps.isNotEmpty() -> DomainAccessStatus.ACCESS_READY
+            missingPermissions.isNotEmpty() || needsAccessibility -> DomainAccessStatus.PERMISSION_NEEDED
+            restrictedApps.isNotEmpty() -> DomainAccessStatus.RESTRICTED_BY_POLICY
+            else -> DomainAccessStatus.NO_APPS_INSTALLED
+        }
+
+        return DomainAccessSummary(
+            category = category,
+            status = status,
+            apps = apps,
+            launchReadyApps = launchReadyApps,
+            actionReadyApps = actionReadyApps,
+            restrictedApps = restrictedApps,
+            availableExecutionMethods = availableMethods,
+            missingPermissions = missingPermissions,
+            requiresAccessibilityForInApp = needsAccessibility
+        )
     }
 
     /**

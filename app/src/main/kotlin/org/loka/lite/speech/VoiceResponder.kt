@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Speaks LOKA's responses aloud:
- * - Online: uses Sarvam AI (`bulbul:v3`) and plays the ephemeral WAV audio.
+ * - Online: uses Loka AI (`bulbul:v3`) and plays the ephemeral WAV audio.
  * - Offline / fallback: uses Android's built-in [TextToSpeech].
  */
 class VoiceResponder(context: Context) : TextToSpeech.OnInitListener {

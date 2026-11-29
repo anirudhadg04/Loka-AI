@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Stateless HTTP client for Sarvam AI's Bulbul v3 Text-to-Speech endpoint.
+ * Stateless HTTP client for Loka AI's Bulbul v3 Text-to-Speech endpoint.
  */
 class SarvamTtsClient(private val apiKey: String) {
 
