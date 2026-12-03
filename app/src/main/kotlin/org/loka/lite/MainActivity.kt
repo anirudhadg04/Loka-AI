@@ -71,6 +71,10 @@ import org.loka.lite.engine.ResponseFormatter
 import org.loka.lite.execution.ExecutionCoordinator
 import org.loka.lite.execution.ExecutionOutcomeStatus
 import org.loka.lite.execution.ExecutionVerifier
+import org.loka.lite.nlu.AiProvider
+import org.loka.lite.nlu.AiProviderPreferences
+import org.loka.lite.nlu.AiProviderSettings
+import org.loka.lite.nlu.DynamicAiClientRouter
 import org.loka.lite.nlu.SarvamNluClient
 import org.loka.lite.news.NewsFetchResult
 import org.loka.lite.news.NewsImageLoader
@@ -157,31 +161,24 @@ class MainActivity : Activity() {
     private val selectedAssistantLanguage: AssistantLanguage
         get() = AssistantLanguage.fromPreference(languagePreferences.getString(LANGUAGE_PREFERENCE_KEY, null))
     private var appliedAssistantLanguage: AssistantLanguage? = null
-    private var cachedNluKeyPair: Pair<String, String>? = null
-    private var cachedNluClient: SarvamNluClient? = null
-    private val sarvamClient: SarvamNluClient?
-        get() {
-            val key = SarvamKeyStore.getApiKey(this)
-            if (key.isBlank()) {
-                cachedNluKeyPair = null
-                cachedNluClient = null
-                return null
-            }
-            val backup = SarvamKeyStore.getBackupApiKey(this)
-            val pair = key to backup
-            if (pair != cachedNluKeyPair) {
-                cachedNluKeyPair = pair
-                cachedNluClient = SarvamNluClient(
-                    apiKey = key,
-                    backupApiKey = backup,
-                    preferredLanguageCode = { selectedAssistantLanguage.code }
-                )
-            }
-            return cachedNluClient
-        }
+    private fun activeAiProviderSettings(): AiProviderSettings = AiProviderPreferences.load(
+        prefs = languagePreferences,
+        buildSarvamKey = SarvamKeyStore.getApiKey(this),
+        buildSarvamBackupKey = SarvamKeyStore.getBackupApiKey(this)
+    )
+    private fun hasRemoteAiClient(): Boolean {
+        val settings = activeAiProviderSettings()
+        return settings.provider != AiProvider.ON_DEVICE && settings.hasUsableKey
+    }
+    private val aiClientRouter: DynamicAiClientRouter by lazy {
+        DynamicAiClientRouter(
+            settingsProvider = ::activeAiProviderSettings,
+            preferredLanguageCode = { selectedAssistantLanguage.code }
+        )
+    }
     private fun buildNluRouter(): DynamicNluRouter = DynamicNluRouter(
         localPipeline = offlinePipeline,
-        remoteClient = sarvamClient,
+        remoteClient = if (hasRemoteAiClient()) aiClientRouter else null,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
         assistantLanguageProvider = { selectedAssistantLanguage }
     )
@@ -297,7 +294,7 @@ class MainActivity : Activity() {
             verifier = executionVerifier
         )
         deviceCapabilityManager.refreshProfile()
-        voiceResponder = VoiceResponder(applicationContext)
+        voiceResponder = VoiceResponder(applicationContext, ::activeAiProviderSettings)
         voiceResponder.onPlaybackStateChanged = ::handleSpeechPlaybackState
         window.statusBarColor = getColor(R.color.loka_background)
         window.navigationBarColor = getColor(R.color.loka_background)
@@ -341,7 +338,8 @@ class MainActivity : Activity() {
                 )
                 recordingState = RecordingState.READY
                 renderState()
-            }
+            },
+            providerSettingsProvider = ::activeAiProviderSettings
         )
 
         loadChatHistory()
@@ -1009,77 +1007,176 @@ class MainActivity : Activity() {
         if (::chatMessagesLayout.isInitialized) renderChatMessages()
     }
 
+    private fun providerShortLabel(provider: AiProvider): String = when (provider) {
+        AiProvider.GEMINI -> "Gemini"
+        AiProvider.GROQ -> "Groq"
+        AiProvider.OPENROUTER -> "OpenRtr"
+        AiProvider.MISTRAL -> "Mistral"
+        AiProvider.SARVAM -> "Sarvam"
+        AiProvider.ON_DEVICE -> "Local"
+    }
+
     private fun updateApiKeyButtonLabel() {
         if (!::apiKeyButton.isInitialized) return
-        val hasKey = SarvamKeyStore.getApiKey(this).isNotBlank()
-        apiKeyButton.text = if (hasKey) "Key ✓" else "API Key"
-        apiKeyButton.setTextColor(getColor(if (hasKey) R.color.loka_cyan else R.color.loka_muted))
+        val settings = activeAiProviderSettings()
+        val isCloudReady = settings.provider != AiProvider.ON_DEVICE && settings.hasUsableKey
+        apiKeyButton.text = when {
+            settings.provider == AiProvider.ON_DEVICE -> "Local"
+            isCloudReady -> "${providerShortLabel(settings.provider)} ✓"
+            else -> "AI Key"
+        }
+        apiKeyButton.setTextColor(getColor(if (isCloudReady) R.color.loka_cyan else R.color.loka_muted))
         apiKeyButton.background = roundedSurface(
-            getColor(if (hasKey) R.color.loka_surface_alt else R.color.loka_surface),
+            getColor(if (isCloudReady) R.color.loka_surface_alt else R.color.loka_surface),
             dp(16)
         )
-        apiKeyButton.contentDescription = if (hasKey) {
-            "Sarvam API key configured. Tap to update or clear."
-        } else {
-            "Sarvam API key not set. Tap to add your key for online voice and chat."
+        apiKeyButton.contentDescription = when {
+            settings.provider == AiProvider.ON_DEVICE ->
+                "On-device AI mode active. Tap to pick a free cloud AI provider or add your API key."
+            isCloudReady ->
+                "${settings.provider.displayName} active. Tap to switch provider or update API key."
+            else ->
+                "${settings.provider.displayName} key not set. Tap to add your API key."
         }
     }
 
     private fun showApiKeyDialog() {
+        val currentSettings = activeAiProviderSettings()
+        var selectedProvider = currentSettings.provider
+        val buildSarvamKey = SarvamKeyStore.getApiKey(this)
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val helper = TextView(this).apply {
-            text = "Optional: add your own Sarvam AI key to enable online STT, NLU, TTS, and Chat. Stored only on this device."
+            text = "Choose a free or BYO AI provider for multi-step UI automation, NLU, and chat. Stored only on this device."
             textSize = 13f
             setTextColor(getColor(R.color.loka_muted))
         }
-        val primaryInput = EditText(this).apply {
-            hint = "SARVAM_API_KEY (e.g. sk_...)"
-            setText(SarvamKeyStore.getApiKey(this@MainActivity))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setSingleLine(true)
-            setTextColor(getColor(R.color.loka_navy))
-            setHintTextColor(getColor(R.color.loka_muted))
-        }
-        val backupInput = EditText(this).apply {
-            hint = "Backup key (optional)"
-            setText(SarvamKeyStore.getBackupApiKey(this@MainActivity))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setSingleLine(true)
-            setTextColor(getColor(R.color.loka_navy))
-            setHintTextColor(getColor(R.color.loka_muted))
-        }
         container.addView(helper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(12)
-        })
-        container.addView(primaryInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
-        container.addView(backupInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val providerRows = mutableMapOf<AiProvider, Pair<TextView, TextView>>()
+        val apiKeyInput = EditText(this).apply {
+            hint = "Paste API Key"
+            setText(
+                if (selectedProvider == AiProvider.ON_DEVICE) ""
+                else AiProviderPreferences.loadKeyForProvider(languagePreferences, selectedProvider, buildSarvamKey)
+            )
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            setTextColor(getColor(R.color.loka_navy))
+            setHintTextColor(getColor(R.color.loka_muted))
+        }
+        val modelInput = EditText(this).apply {
+            hint = "Model ID (optional override)"
+            setText(AiProviderPreferences.loadModelForProvider(languagePreferences, selectedProvider))
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            setTextColor(getColor(R.color.loka_navy))
+            setHintTextColor(getColor(R.color.loka_muted))
+        }
+
+        fun refreshProviderSelectionUi() {
+            AiProvider.entries.forEach { provider ->
+                val pair = providerRows[provider] ?: return@forEach
+                val isSelected = provider == selectedProvider
+                pair.first.text = if (isSelected) "✓  ${provider.displayName}" else provider.displayName
+                pair.first.setTextColor(getColor(if (isSelected) R.color.loka_teal_dark else R.color.loka_navy))
+                pair.first.typeface = if (isSelected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                pair.second.text = provider.description
+                (pair.first.parent as? LinearLayout)?.background = roundedSurface(
+                    getColor(if (isSelected) R.color.loka_surface_alt else R.color.loka_surface),
+                    dp(12)
+                )
+            }
+            val needsKey = selectedProvider != AiProvider.ON_DEVICE
+            apiKeyInput.visibility = if (needsKey) View.VISIBLE else View.GONE
+            modelInput.visibility = if (needsKey) View.VISIBLE else View.GONE
+            if (needsKey) {
+                apiKeyInput.hint = "${providerShortLabel(selectedProvider)} API Key"
+                modelInput.hint = "Model (default: ${selectedProvider.defaultModel})"
+            }
+        }
+
+        AiProvider.entries.forEach { provider ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedProvider = provider
+                    apiKeyInput.setText(
+                        if (provider == AiProvider.ON_DEVICE) ""
+                        else AiProviderPreferences.loadKeyForProvider(languagePreferences, provider, buildSarvamKey)
+                    )
+                    modelInput.setText(AiProviderPreferences.loadModelForProvider(languagePreferences, provider))
+                    refreshProviderSelectionUi()
+                }
+            }
+            val title = TextView(this).apply { textSize = 15f }
+            val desc = TextView(this).apply {
+                textSize = 11.5f
+                setTextColor(getColor(R.color.loka_muted))
+                setPadding(0, dp(2), 0, 0)
+            }
+            card.addView(title, matchWidthWrap())
+            card.addView(desc, matchWidthWrap())
+            providerRows[provider] = title to desc
+            container.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            })
+        }
+
+        container.addView(apiKeyInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+            bottomMargin = dp(8)
+        })
+        container.addView(modelInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        refreshProviderSelectionUi()
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(container)
+        }
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Sarvam API Key")
-            .setView(container)
+            .setTitle("AI Provider & API Key")
+            .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
-                val primary = primaryInput.text.toString().trim()
-                val backup = backupInput.text.toString().trim()
-                if (primary.isEmpty()) {
-                    SarvamKeyStore.clearKeys(this)
-                    Toast.makeText(this, "API key cleared — using offline mode", Toast.LENGTH_SHORT).show()
+                val enteredKey = apiKeyInput.text.toString().trim()
+                val enteredModel = modelInput.text.toString().trim()
+                if (selectedProvider == AiProvider.ON_DEVICE) {
+                    AiProviderPreferences.save(languagePreferences, AiProvider.ON_DEVICE, "", "")
+                    Toast.makeText(this, "Switched to On-Device Only mode", Toast.LENGTH_SHORT).show()
                 } else {
-                    SarvamKeyStore.saveKeys(this, primary, backup)
-                    Toast.makeText(this, "Sarvam API key saved on device", Toast.LENGTH_SHORT).show()
+                    AiProviderPreferences.save(languagePreferences, selectedProvider, enteredKey, enteredModel)
+                    if (selectedProvider == AiProvider.SARVAM) {
+                        if (enteredKey.isEmpty()) SarvamKeyStore.clearKeys(this)
+                        else SarvamKeyStore.saveKeys(this, enteredKey, "")
+                    }
+                    val statusMsg = if (enteredKey.isEmpty()) {
+                        "${selectedProvider.displayName} saved without key — using on-device fallback"
+                    } else {
+                        "${selectedProvider.displayName} saved on device"
+                    }
+                    Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
                 }
                 nluRouter = buildNluRouter()
                 updateApiKeyButtonLabel()
             }
-            .setNeutralButton("Clear") { _, _ ->
-                SarvamKeyStore.clearKeys(this)
+            .setNeutralButton("Use Local") { _, _ ->
+                AiProviderPreferences.clearKey(languagePreferences, selectedProvider)
+                if (selectedProvider == AiProvider.SARVAM) {
+                    SarvamKeyStore.clearKeys(this)
+                }
+                AiProviderPreferences.save(languagePreferences, AiProvider.ON_DEVICE, "", "")
                 nluRouter = buildNluRouter()
                 updateApiKeyButtonLabel()
-                Toast.makeText(this, "API key cleared — using offline mode", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Switched to On-Device Only mode", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .create()
@@ -1677,9 +1774,9 @@ class MainActivity : Activity() {
             val triedOnScreen = run.triedNodesFor(activeSnapshot.fingerprint)
             val rawPlan = if (approvedStep != null && run.steps == 0 && approvedStep.snapshot.fingerprint == activeSnapshot.fingerprint) {
                 approvedStep.plan
-            } else if (isOnline && sarvamClient != null) {
+            } else if (isOnline && hasRemoteAiClient()) {
                 try {
-                    sarvamClient!!.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
+                    aiClientRouter.chooseNextUiStep(action.instruction, activeSnapshot, history, triedOnScreen)
                 } catch (err: Exception) {
                     android.util.Log.w(
                         "LokaAccessibility",
@@ -1689,7 +1786,7 @@ class MainActivity : Activity() {
                     if (fresh != null) {
                         activeSnapshot = fresh
                         try {
-                            sarvamClient!!.chooseNextUiStep(action.instruction, fresh, history, run.triedNodesFor(fresh.fingerprint))
+                            aiClientRouter.chooseNextUiStep(action.instruction, fresh, history, run.triedNodesFor(fresh.fingerprint))
                         } catch (_: Exception) {
                             chooseLocalUiStep(action.instruction, fresh, run.triedNodesFor(fresh.fingerprint), run.navigationDepth, hasTypedSearch = history.any { it.contains("TYPE ") })
                         }
@@ -2052,21 +2149,21 @@ class MainActivity : Activity() {
         if (items.isEmpty()) return
         val language = selectedAssistantLanguage
         val requestGeneration = ++newsTranslationGeneration
-        val client = sarvamClient
+        val useRemote = isOnline && hasRemoteAiClient()
         // Without a key the original headlines are shown; non-English users are told a key is needed.
-        val keyMissingNote = if (client == null && language != AssistantLanguage.ENGLISH) {
+        val keyMissingNote = if (!useRemote && language != AssistantLanguage.ENGLISH) {
             org.loka.lite.speech.AssistantReplyStrings.forLanguage(language).apiKeyMissing
         } else {
             null
         }
-        showNewsItems(displayedNewsItems.ifEmpty { items }, if (client == null) keyMissingNote else uiCopy().newsTranslating)
+        showNewsItems(displayedNewsItems.ifEmpty { items }, if (!useRemote) keyMissingNote else uiCopy().newsTranslating)
 
         newsExecutor.execute {
-            val translationResult = if (client == null) {
+            val translationResult = if (!useRemote) {
                 Result.success(items)
             } else {
                 try {
-                    Result.success(client.translateNewsItems(items, language))
+                    Result.success(aiClientRouter.translateNewsItems(items, language))
                 } catch (error: Exception) {
                     Result.failure(error)
                 }
@@ -3161,10 +3258,10 @@ class MainActivity : Activity() {
             }
             return
         }
-        val client = sarvamClient
-        if (!isOnline || client == null) {
+        val hasRemoteAi = hasRemoteAiClient()
+        if (!isOnline || !hasRemoteAi) {
             val replies = org.loka.lite.speech.AssistantReplyStrings.forLanguage(selectedAssistantLanguage)
-            val offlineMsg = if (client == null) replies.apiKeyMissing else replies.chatOffline
+            val offlineMsg = if (!hasRemoteAi) replies.apiKeyMissing else replies.chatOffline
             Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
             if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
             return
@@ -3181,12 +3278,12 @@ class MainActivity : Activity() {
 
         nluExecutor.execute {
             val reply = try {
-                val rawReply = client.chat(priorHistory, message, OffsetDateTime.now().toString())
+                val rawReply = aiClientRouter.chat(priorHistory, message, OffsetDateTime.now().toString())
                 val userDeliberatelyMixed = LanguageMixDetector.isDeliberatelyMixed(message)
                 val unexpectedNativeScript = !userDeliberatelyMixed &&
                     OfflineLanguageNormalizer.containsForeignNativeScript(rawReply, selectedAssistantLanguage)
                 if (unexpectedNativeScript) {
-                    client.chat(
+                    aiClientRouter.chat(
                         priorHistory,
                         "$message (Reply strictly in ${selectedAssistantLanguage.displayName} using its native script.)",
                         OffsetDateTime.now().toString()

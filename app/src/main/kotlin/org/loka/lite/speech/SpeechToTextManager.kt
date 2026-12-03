@@ -10,85 +10,92 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import org.loka.lite.SarvamKeyStore
+import org.loka.lite.nlu.AiProvider
+import org.loka.lite.nlu.AiProviderSettings
+import java.io.File
 import java.util.concurrent.Executors
 
-/** Push-to-talk transcription using Loka AI Saaras v4 as the only speech recognizer. */
+/** Push-to-talk transcription using the configured cloud AI STT or Android SpeechRecognizer. */
 class SpeechToTextManager(
     private val context: Context,
     private val onPartialTranscript: (String) -> Unit,
     private val onFinalTranscript: (String, String?) -> Unit,
-    private val onRecognitionError: (String) -> Unit
+    private val onRecognitionError: (String) -> Unit,
+    private val providerSettingsProvider: () -> AiProviderSettings = {
+        AiProviderSettings(
+            provider = if (SarvamKeyStore.getApiKey(context).isNotBlank()) AiProvider.SARVAM else AiProvider.ON_DEVICE,
+            apiKey = SarvamKeyStore.getApiKey(context),
+            backupApiKey = SarvamKeyStore.getBackupApiKey(context)
+        )
+    }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val wavRecorder = WavAudioRecorder(context.cacheDir)
-    private var cachedKeyPair: Pair<String, String>? = null
-    private var cachedSarvamClient: SarvamSpeechClient? = null
-
-    private fun currentSarvamClient(): SarvamSpeechClient? {
-        val key = SarvamKeyStore.getApiKey(context)
-        if (key.isBlank()) {
-            cachedKeyPair = null
-            cachedSarvamClient = null
-            return null
-        }
-        val backup = SarvamKeyStore.getBackupApiKey(context)
-        val pair = key to backup
-        if (pair != cachedKeyPair) {
-            cachedKeyPair = pair
-            cachedSarvamClient = SarvamSpeechClient(key, backup)
-        }
-        return cachedSarvamClient
-    }
 
     private var awaitingResult = false
     private var activeRecording = false
-    private var activeSarvamSession = false
+    private var activeCloudSession = false
     private var activePreferredLanguageCode: String? = null
     private var recognizer: SpeechRecognizer? = null
 
-    fun isAvailable(): Boolean = currentSarvamClient() != null || SpeechRecognizer.isRecognitionAvailable(context)
+    private fun shouldUseCloudStt(isOnline: Boolean, settings: AiProviderSettings): Boolean =
+        isOnline && settings.provider.supportsCloudStt && settings.hasUsableKey
 
-    fun describeAvailability(): String = if (isAvailable()) {
-        if (currentSarvamClient() != null) "Loka AI Saaras v4 · Android offline fallback"
-        else "Sarvam API key missing · Android offline fallback"
-    } else {
-        "Speech recognition is unavailable on this device"
+    private fun transcribeWithProvider(
+        settings: AiProviderSettings,
+        wavFile: File,
+        languageCode: String?
+    ): SarvamSttResult = when (settings.provider) {
+        AiProvider.GEMINI -> GeminiSpeechClient(settings.apiKey).transcribe(wavFile, languageCode)
+        AiProvider.GROQ -> GroqWhisperClient(settings.apiKey).transcribe(wavFile, languageCode)
+        AiProvider.SARVAM -> SarvamSpeechClient(settings.apiKey, settings.backupApiKey).transcribe(wavFile, languageCode)
+        AiProvider.OPENROUTER, AiProvider.MISTRAL, AiProvider.ON_DEVICE ->
+            throw IllegalStateException("${settings.provider.displayName} does not support cloud STT.")
+    }
+
+    fun isAvailable(): Boolean {
+        val settings = providerSettingsProvider()
+        return (settings.provider.supportsCloudStt && settings.hasUsableKey) ||
+            SpeechRecognizer.isRecognitionAvailable(context)
+    }
+
+    fun describeAvailability(): String {
+        val settings = providerSettingsProvider()
+        return if (settings.provider.supportsCloudStt && settings.hasUsableKey) {
+            "${settings.provider.displayName} · Android fallback"
+        } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            "Android speech recognizer (${settings.provider.displayName})"
+        } else {
+            "Speech recognition is unavailable on this device"
+        }
     }
 
     fun startListening(isOnline: Boolean, preferredLanguageCode: String? = null) {
         if (awaitingResult) return
         activePreferredLanguageCode = preferredLanguageCode
 
-        if (!isOnline) {
-            startAndroidRecognizer(preferOffline = true, preferredLanguageCode = preferredLanguageCode)
+        val settings = providerSettingsProvider()
+        if (!shouldUseCloudStt(isOnline, settings)) {
+            startAndroidRecognizer(preferOffline = !isOnline, preferredLanguageCode = preferredLanguageCode)
             return
         }
 
-        val client = currentSarvamClient()
-        if (client == null) {
-            onRecognitionError("Sarvam API key is not set. Tap API Key at the top to add your key.")
-            return
-        }
-        if (!isOnline) {
-            onRecognitionError("Loka AI needs an internet connection. Reconnect and try again.")
-            return
-        }
         if (!wavRecorder.start()) {
             onRecognitionError("Could not start microphone recording. Please try again.")
             return
         }
 
         activeRecording = true
-        activeSarvamSession = true
+        activeCloudSession = true
         awaitingResult = true
-        onPartialTranscript("Listening for Loka AI…")
+        onPartialTranscript("Listening for ${settings.provider.displayName}…")
     }
 
     fun stopListening() {
         if (!awaitingResult) return
 
-        if (!activeSarvamSession) {
+        if (!activeCloudSession) {
             try {
                 recognizer?.stopListening()
             } catch (_: Exception) {
@@ -100,7 +107,7 @@ class SpeechToTextManager(
         if (!activeRecording) return
 
         activeRecording = false
-        activeSarvamSession = false
+        activeCloudSession = false
         val wavFile = wavRecorder.stopAndWriteWav()
         if (wavFile == null) {
             awaitingResult = false
@@ -108,25 +115,25 @@ class SpeechToTextManager(
             return
         }
 
-        val client = currentSarvamClient()
-        if (client == null) {
+        val settings = providerSettingsProvider()
+        if (!settings.provider.supportsCloudStt || !settings.hasUsableKey) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Sarvam API key is not set. Tap API Key at the top to add your key.")
+            onRecognitionError("AI API key is not set. Tap AI Key at the top or use Android Speech.")
             return
         }
 
-        onPartialTranscript("Transcribing with Loka AI…")
+        onPartialTranscript("Transcribing with ${settings.provider.displayName}…")
         val requestLanguageCode = activePreferredLanguageCode
         try {
             networkExecutor.execute {
                 try {
-                    val result = client.transcribe(wavFile, requestLanguageCode)
+                    val result = transcribeWithProvider(settings, wavFile, requestLanguageCode)
                     mainHandler.post {
                         if (!awaitingResult) return@post
                         awaitingResult = false
                         if (result.transcript.isBlank()) {
-                            onRecognitionError("Loka AI did not detect speech. Tap to try again.")
+                            onRecognitionError("No speech detected. Tap to try again.")
                         } else {
                             onFinalTranscript(result.transcript, result.languageCode)
                         }
@@ -135,21 +142,21 @@ class SpeechToTextManager(
                     mainHandler.post {
                         if (!awaitingResult) return@post
                         awaitingResult = false
-                        onRecognitionError(e.message ?: "Loka AI transcription failed. Please try again.")
+                        onRecognitionError(e.message ?: "Transcription failed. Please try again.")
                     }
                 }
             }
         } catch (_: Exception) {
             awaitingResult = false
             wavFile.delete()
-            onRecognitionError("Loka AI could not be reached. Please try again.")
+            onRecognitionError("Could not reach ${settings.provider.displayName}. Please try again.")
         }
     }
 
     fun destroy() {
         awaitingResult = false
         activeRecording = false
-        activeSarvamSession = false
+        activeCloudSession = false
         wavRecorder.cancel()
         networkExecutor.shutdownNow()
         try {
@@ -179,7 +186,7 @@ class SpeechToTextManager(
 
             awaitingResult = true
             activeRecording = false
-            activeSarvamSession = false
+            activeCloudSession = false
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 val languageCode = AssistantLanguage.fromCode(preferredLanguageCode)?.code ?: "en-IN"

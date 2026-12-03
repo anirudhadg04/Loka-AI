@@ -8,6 +8,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.loka.lite.SarvamKeyStore
 import org.loka.lite.engine.LanguageMix
+import org.loka.lite.nlu.AiProvider
+import org.loka.lite.nlu.AiProviderSettings
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -15,32 +17,23 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Speaks LOKA's responses aloud:
- * - Online: uses Loka AI (`bulbul:v3`) and plays the ephemeral WAV audio.
- * - Offline / fallback: uses Android's built-in [TextToSpeech].
+ * - Online with Sarvam AI: uses (`bulbul:v3`) and plays the ephemeral WAV audio.
+ * - Other providers / offline / fallback: uses Android's built-in [TextToSpeech].
  */
-class VoiceResponder(context: Context) : TextToSpeech.OnInitListener {
+class VoiceResponder(
+    context: Context,
+    private val providerSettingsProvider: () -> AiProviderSettings = {
+        AiProviderSettings(
+            provider = if (SarvamKeyStore.getApiKey(context).isNotBlank()) AiProvider.SARVAM else AiProvider.ON_DEVICE,
+            apiKey = SarvamKeyStore.getApiKey(context),
+            backupApiKey = SarvamKeyStore.getBackupApiKey(context)
+        )
+    }
+) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
-    private var cachedTtsKeyPair: Pair<String, String>? = null
-    private var cachedSarvamTtsClient: SarvamTtsClient? = null
-    private val sarvamTtsClient: SarvamTtsClient?
-        get() {
-            val key = SarvamKeyStore.getApiKey(appContext)
-            if (key.isBlank()) {
-                cachedTtsKeyPair = null
-                cachedSarvamTtsClient = null
-                return null
-            }
-            val backup = SarvamKeyStore.getBackupApiKey(appContext)
-            val pair = key to backup
-            if (pair != cachedTtsKeyPair) {
-                cachedTtsKeyPair = pair
-                cachedSarvamTtsClient = SarvamTtsClient(key, backup)
-            }
-            return cachedSarvamTtsClient
-        }
 
     private val androidTts = TextToSpeech(appContext, this)
     private var androidTtsReady = false
@@ -102,8 +95,11 @@ class VoiceResponder(context: Context) : TextToSpeech.OnInitListener {
         stopPlaybackOnly(notifyPlaybackStopped = false)
         setPlaybackActive(true)
 
-        val client = sarvamTtsClient
-        if (isOnline && client != null) {
+        val settings = providerSettingsProvider()
+        val client = if (isOnline && settings.provider == AiProvider.SARVAM && settings.hasUsableKey) {
+            SarvamTtsClient(settings.apiKey, settings.backupApiKey)
+        } else null
+        if (client != null) {
             networkExecutor.execute {
                 try {
                     val wavBytes = client.synthesizeWav(cleaned, languageMix, sttLanguageCode)
