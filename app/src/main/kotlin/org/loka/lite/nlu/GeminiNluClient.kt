@@ -44,14 +44,15 @@ class GeminiNluClient(
             )
             .put(
                 "generationConfig",
-                JSONObject()
-                    .put("temperature", 0.1)
-                    .put("maxOutputTokens", 800)
-                    .put("responseMimeType", "application/json")
+                buildGenerationConfig(
+                    temperature = 0.1,
+                    maxOutputTokens = 1_000,
+                    jsonOutput = true
+                )
             )
 
         val response = postGenerateContent(payload, 12_000, 25_000, "Gemini NLU")
-        return SarvamNluResponseParser.parseContract(extractTextFromCandidate(response))
+        return SarvamNluResponseParser.parseContract(stripJsonFences(extractTextFromCandidate(response)))
     }
 
     fun chat(history: List<Pair<String, String>>, userMessage: String, localDateTime: String): String {
@@ -87,9 +88,11 @@ class GeminiNluClient(
             .put("contents", contents)
             .put(
                 "generationConfig",
-                JSONObject()
-                    .put("temperature", 0.4)
-                    .put("maxOutputTokens", 600)
+                buildGenerationConfig(
+                    temperature = 0.4,
+                    maxOutputTokens = 800,
+                    jsonOutput = false
+                )
             )
 
         val response = postGenerateContent(payload, 12_000, 25_000, "Gemini chat")
@@ -126,14 +129,32 @@ class GeminiNluClient(
             )
             .put(
                 "generationConfig",
-                JSONObject()
-                    .put("temperature", 0.0)
-                    .put("maxOutputTokens", 550)
-                    .put("responseMimeType", "application/json")
+                buildGenerationConfig(
+                    temperature = 0.0,
+                    maxOutputTokens = 900,
+                    jsonOutput = true
+                )
             )
 
         val response = postGenerateContent(payload, 6_000, 10_000, "Gemini UI planner")
-        return SarvamNluClient.parseUiStepPlan(extractTextFromCandidate(response), snapshot)
+        return SarvamNluClient.parseUiStepPlan(stripJsonFences(extractTextFromCandidate(response)), snapshot)
+    }
+
+    private fun buildGenerationConfig(
+        temperature: Double,
+        maxOutputTokens: Int,
+        jsonOutput: Boolean
+    ): JSONObject {
+        val config = JSONObject()
+            .put("temperature", temperature)
+            .put("maxOutputTokens", maxOutputTokens)
+        if (jsonOutput) {
+            config.put("responseMimeType", "application/json")
+        }
+        if (model.contains("2.5") || model.contains("gemini-3")) {
+            config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        }
+        return config
     }
 
     private fun postGenerateContent(
@@ -165,12 +186,31 @@ class GeminiNluClient(
     }
 
     companion object {
-        fun extractTextFromCandidate(body: String): String = JSONObject(body)
-            .getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
+        fun extractTextFromCandidate(body: String): String {
+            val parts = JSONObject(body)
+                .getJSONArray("candidates")
+                .getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+            val textBuilder = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val part = parts.getJSONObject(i)
+                if (part.optBoolean("thought", false)) continue
+                val text = part.optString("text", "")
+                if (text.isNotEmpty()) {
+                    textBuilder.append(text)
+                }
+            }
+            return textBuilder.toString().ifEmpty {
+                parts.getJSONObject(0).getString("text")
+            }
+        }
+
+        internal fun stripJsonFences(raw: String): String {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("```")) return trimmed
+            val withoutStart = trimmed.removePrefix("```json").removePrefix("```JSON").removePrefix("```").trimStart()
+            return withoutStart.removeSuffix("```").trim()
+        }
     }
 }

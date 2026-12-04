@@ -186,7 +186,78 @@ class IntentParser(
             assistantLanguageProvider()
         )?.let { return it }
 
+        parseOfflineUtility(trimmed)?.let { return it }
+
         return LokaIntent.Unknown(ResponseFormatter.unknownFallback(languageMix))
+    }
+
+    private fun parseOfflineUtility(text: String): LokaIntent.DirectAnswer? {
+        val lower = text.trim().lowercase().trimEnd('?', '!', '.')
+
+        // 1. Offline percentage / arithmetic calculator
+        val pctMatch = Regex("""^(?:what\s+is\s+|calculate\s+)?(\d+(?:\.\d+)?)\s*%\s+of\s+(\d+(?:\.\d+)?)$""").find(lower)
+        if (pctMatch != null) {
+            val pct = pctMatch.groupValues[1].toDoubleOrNull()
+            val base = pctMatch.groupValues[2].toDoubleOrNull()
+            if (pct != null && base != null) {
+                val res = (pct / 100.0) * base
+                return LokaIntent.DirectAnswer("${formatNumber(pct)}% of ${formatNumber(base)} is ${formatNumber(res)}.")
+            }
+        }
+        val mathMatch = Regex("""^(?:what\s+is\s+|calculate\s+|solve\s+)?(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷])\s*(-?\d+(?:\.\d+)?)$""").find(lower)
+        if (mathMatch != null) {
+            val a = mathMatch.groupValues[1].toDoubleOrNull()
+            val op = mathMatch.groupValues[2]
+            val b = mathMatch.groupValues[3].toDoubleOrNull()
+            if (a != null && b != null) {
+                val result: Double? = when (op) {
+                    "+" -> a + b
+                    "-" -> a - b
+                    "*", "x", "×" -> a * b
+                    "/", "÷" -> if (b != 0.0) a / b else null
+                    else -> null
+                }
+                val reply = if (result == null) {
+                    "Cannot divide by zero."
+                } else {
+                    "${formatNumber(a)} $op ${formatNumber(b)} = ${formatNumber(result)}."
+                }
+                return LokaIntent.DirectAnswer(reply)
+            }
+        }
+
+        // 2. Offline greetings & identity
+        if (lower in setOf("hi", "hello", "hey", "namaste", "good morning", "good afternoon", "good evening")) {
+            return LokaIntent.DirectAnswer(
+                "Hello! I'm Loka AI running locally on your device. Ask me to save notes, set reminders, tell the time, do quick math, open apps, search Maps, or play Snake."
+            )
+        }
+        if (Regex("""^(how are you|how's it going|how do you do)$""").matches(lower)) {
+            return LokaIntent.DirectAnswer("Doing great and ready to help offline! What would you like to do?")
+        }
+        if (Regex("""^(who are you|what is your name|what are you)$""").matches(lower)) {
+            return LokaIntent.DirectAnswer("I'm Loka AI, your privacy-first voice assistant.")
+        }
+        if (Regex("""^(thanks|thank you|thank you so much|ok thanks)$""").matches(lower)) {
+            return LokaIntent.DirectAnswer("You're welcome!")
+        }
+        if (Regex("""^(bye|goodbye|see you)$""").matches(lower)) {
+            return LokaIntent.DirectAnswer("Goodbye! Tap the mic anytime you need me.")
+        }
+
+        // 3. Offline help & capabilities summary
+        if (Regex("""^(help|what can you do|commands|features|show commands)$""").matches(lower)) {
+            return LokaIntent.DirectAnswer(
+                "Offline features: \"Remember buy milk\" (notes), \"Remind me at 7pm to call Mom\" (reminders), \"What is today's date and time?\", \"Calculate 25 + 17\", \"Open Camera\", \"Nearest hospital\" (Maps), \"News in Bengaluru\", and \"Play Snake\"."
+            )
+        }
+
+        return null
+    }
+
+    private fun formatNumber(value: Double): String {
+        val asLong = value.toLong()
+        return if (value == asLong.toDouble()) asLong.toString() else "%.4f".format(java.util.Locale.ENGLISH, value).trimEnd('0').trimEnd('.')
     }
 
     private fun parseWhatsAppMessage(text: String, languageMix: LanguageMix): LokaIntent? {
