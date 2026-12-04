@@ -66,10 +66,20 @@ class DynamicNluRouter(
         }.getOrElse { return offlineResult(localResult, isOnline) }
 
         val remoteWithLocalTime = preserveExplicitReminderTime(remoteResult, localResult.originalText)
-        // If the user already spoke a complete reminder, don't let the model re-ask for its time.
+        // If the deterministic local pipeline already recognized a concrete device action
+        // and the cloud model returned Unknown/DirectAnswer, prefer the concrete local action.
+        val localHasConcreteAction = localPipeline != null &&
+            localResult.intents.any { it !is LokaIntent.Unknown && it !is LokaIntent.DirectAnswer && it !is LokaIntent.Clarify }
+        val remoteHasConcreteAction = remoteWithLocalTime.intents.any {
+            it !is LokaIntent.Unknown && it !is LokaIntent.DirectAnswer && it !is LokaIntent.Clarify
+        }
         val localHasReminder = localPipeline != null && localResult.intents.any { it is LokaIntent.CreateReminder }
         val remoteHasReminder = remoteWithLocalTime.intents.any { it is LokaIntent.CreateReminder }
-        val resolved = if (localHasReminder && !remoteHasReminder) localResult else remoteWithLocalTime
+        val resolved = when {
+            localHasReminder && !remoteHasReminder -> localResult
+            localHasConcreteAction && !remoteHasConcreteAction -> localResult
+            else -> remoteWithLocalTime
+        }
         return sanitizeLanguageConsistency(resolved, localResult)
     }
 

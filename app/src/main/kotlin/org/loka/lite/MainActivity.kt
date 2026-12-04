@@ -3277,6 +3277,25 @@ class MainActivity : Activity() {
             return
         }
         val hasRemoteAi = hasRemoteAiClient()
+        // Always execute concrete local device actions (notes, reminders, apps, maps, news, snake)
+        // even when using Cloud AI in Chat mode.
+        val preParsedLocal = offlinePipeline.process(
+            message,
+            sttLanguageCode ?: selectedAssistantLanguage.code
+        )
+        val hasConcreteLocalAction = preParsedLocal.intents.any {
+            it !is LokaIntent.Unknown && it !is LokaIntent.DirectAnswer && it !is LokaIntent.Clarify
+        }
+        if (hasConcreteLocalAction) {
+            chatInputEdit.setText("")
+            thread.messages += ChatEntry("user", message)
+            applyParsedUtterance(preParsedLocal, sttLanguageCode, displayTranscript = message)
+            val summary = preParsedLocal.formattedResponse.ifBlank { "Executed on device." }
+            thread.messages += ChatEntry("assistant", summary)
+            saveChatHistory()
+            renderChatMessages()
+            return
+        }
         if (!isOnline || !hasRemoteAi) {
             chatInputEdit.setText("")
             thread.messages += ChatEntry("user", message)
@@ -3285,17 +3304,6 @@ class MainActivity : Activity() {
                 sttLanguageCode ?: selectedAssistantLanguage.code,
                 isOnline = false
             )
-            val isDirectOrUnknown = localParsed.intents.all {
-                it is LokaIntent.DirectAnswer || it is LokaIntent.Unknown
-            }
-            if (!isDirectOrUnknown) {
-                applyParsedUtterance(localParsed, sttLanguageCode, displayTranscript = message)
-                val summary = localParsed.formattedResponse.ifBlank { "Executed locally on device." }
-                thread.messages += ChatEntry("assistant", summary)
-                saveChatHistory()
-                renderChatMessages()
-                return
-            }
             val reply = if (localParsed.intent is LokaIntent.Unknown &&
                 activeAiProviderSettings().provider != AiProvider.ON_DEVICE &&
                 !hasRemoteAi
