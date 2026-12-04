@@ -15,7 +15,8 @@ class DynamicNluRouter(
     private val remoteClient: NluUnderstandingClient?,
     private val allowHindiRepliesProvider: () -> Boolean = { true },
     private val assistantLanguageProvider: () -> org.loka.lite.speech.AssistantLanguage? = { null },
-    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() }
+    private val now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
+    private val isLocalModeSelected: () -> Boolean = { false }
 ) {
     private val devanagariRegex = Regex("[\u0900-\u097F]")
     private val formatter = ResponseFormatter(
@@ -55,14 +56,14 @@ class DynamicNluRouter(
             return localResult
         }
         val client = remoteClient
-        if (!isOnline || client == null) return offlineResult(localResult)
+        if (!isOnline || client == null) return offlineResult(localResult, isOnline)
 
         val remoteResult = runCatching {
             val currentTime = now()
             val localTime = currentTime.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
             client.understand(localResult.originalText, localTime)
                 .copy(originalText = localResult.originalText)
-        }.getOrElse { return offlineResult(localResult) }
+        }.getOrElse { return offlineResult(localResult, isOnline) }
 
         val remoteWithLocalTime = preserveExplicitReminderTime(remoteResult, localResult.originalText)
         // If the user already spoke a complete reminder, don't let the model re-ask for its time.
@@ -73,10 +74,10 @@ class DynamicNluRouter(
     }
 
     /** On-device understanding when a pipeline is wired in; otherwise an explicit "unavailable" reply. */
-    private fun offlineResult(local: ParsedUtterance): ParsedUtterance = when {
+    private fun offlineResult(local: ParsedUtterance, isOnline: Boolean): ParsedUtterance = when {
         localPipeline == null -> understandingUnavailable(local)
-        // Open-ended requests need the language model: say plainly that no key is set.
-        remoteClient == null && local.intents.all { it is LokaIntent.Unknown } -> apiKeyMissing(local)
+        // Auto-fallback to Local when offline or when Local mode is selected; only mention missing key if online in cloud mode.
+        isOnline && !isLocalModeSelected() && remoteClient == null && local.intents.all { it is LokaIntent.Unknown } -> apiKeyMissing(local)
         else -> local
     }
 

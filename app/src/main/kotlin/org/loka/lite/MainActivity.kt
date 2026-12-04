@@ -180,9 +180,10 @@ class MainActivity : Activity() {
         localPipeline = offlinePipeline,
         remoteClient = if (hasRemoteAiClient()) aiClientRouter else null,
         allowHindiRepliesProvider = { selectedAssistantLanguage == AssistantLanguage.HINDI },
-        assistantLanguageProvider = { selectedAssistantLanguage }
+        assistantLanguageProvider = { selectedAssistantLanguage },
+        isLocalModeSelected = { activeAiProviderSettings().provider == AiProvider.ON_DEVICE }
     )
-    private var nluRouter = buildNluRouter()
+    private lateinit var nluRouter: DynamicNluRouter
     private val nluExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
     private val newsImageExecutor = Executors.newFixedThreadPool(2)
@@ -282,6 +283,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nluRouter = buildNluRouter()
         localActionExecutor = LocalActionExecutor(applicationContext)
         deviceCapabilityManager = DeviceCapabilityManager(applicationContext)
         executionVerifier = ExecutionVerifier(
@@ -1020,19 +1022,24 @@ class MainActivity : Activity() {
         if (!::apiKeyButton.isInitialized) return
         val settings = activeAiProviderSettings()
         val isCloudReady = settings.provider != AiProvider.ON_DEVICE && settings.hasUsableKey
+        val autoFallbackLocal = !isOnline && settings.provider != AiProvider.ON_DEVICE
         apiKeyButton.text = when {
             settings.provider == AiProvider.ON_DEVICE -> "Local"
+            autoFallbackLocal -> "Local (Offline)"
             isCloudReady -> "${providerShortLabel(settings.provider)} ✓"
             else -> "AI Key"
         }
-        apiKeyButton.setTextColor(getColor(if (isCloudReady) R.color.loka_cyan else R.color.loka_muted))
+        val highlightCloud = isCloudReady && isOnline
+        apiKeyButton.setTextColor(getColor(if (highlightCloud) R.color.loka_cyan else R.color.loka_muted))
         apiKeyButton.background = roundedSurface(
-            getColor(if (isCloudReady) R.color.loka_surface_alt else R.color.loka_surface),
+            getColor(if (highlightCloud) R.color.loka_surface_alt else R.color.loka_surface),
             dp(16)
         )
         apiKeyButton.contentDescription = when {
             settings.provider == AiProvider.ON_DEVICE ->
                 "On-device AI mode active. Tap to pick a free cloud AI provider or add your API key."
+            autoFallbackLocal ->
+                "No internet connection. Auto-fallback to Local on-device mode active."
             isCloudReady ->
                 "${settings.provider.displayName} active. Tap to switch provider or update API key."
             else ->
@@ -1093,11 +1100,16 @@ class MainActivity : Activity() {
                 )
             }
             val needsKey = selectedProvider != AiProvider.ON_DEVICE
-            apiKeyInput.visibility = if (needsKey) View.VISIBLE else View.GONE
-            modelInput.visibility = if (needsKey) View.VISIBLE else View.GONE
+            apiKeyInput.isEnabled = needsKey
+            modelInput.isEnabled = needsKey
+            apiKeyInput.alpha = if (needsKey) 1f else 0.45f
+            modelInput.alpha = if (needsKey) 1f else 0.45f
             if (needsKey) {
                 apiKeyInput.hint = "${providerShortLabel(selectedProvider)} API Key"
                 modelInput.hint = "Model (default: ${selectedProvider.defaultModel})"
+            } else {
+                apiKeyInput.hint = "No API key needed in On-Device mode"
+                modelInput.hint = "No model needed in On-Device mode"
             }
         }
 
@@ -1143,7 +1155,7 @@ class MainActivity : Activity() {
             addView(container)
         }
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("AI Provider & API Key")
             .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
@@ -1180,7 +1192,13 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .create()
-        styleLokaDialog(dialog)
+        dialog.setOnShowListener {
+            styleLokaDialog(dialog)
+            dialog.window?.clearFlags(
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            )
+        }
         dialog.show()
     }
 
@@ -3260,10 +3278,43 @@ class MainActivity : Activity() {
         }
         val hasRemoteAi = hasRemoteAiClient()
         if (!isOnline || !hasRemoteAi) {
-            val replies = org.loka.lite.speech.AssistantReplyStrings.forLanguage(selectedAssistantLanguage)
-            val offlineMsg = if (!hasRemoteAi) replies.apiKeyMissing else replies.chatOffline
-            Toast.makeText(this, offlineMsg, Toast.LENGTH_LONG).show()
-            if (fromVoice) voiceResponder.speak(offlineMsg, isOnline = false)
+            chatInputEdit.setText("")
+            thread.messages += ChatEntry("user", message)
+            val localParsed = nluRouter.process(
+                message,
+                sttLanguageCode ?: selectedAssistantLanguage.code,
+                isOnline = false
+            )
+            val isDirectOrUnknown = localParsed.intents.all {
+                it is LokaIntent.DirectAnswer || it is LokaIntent.Unknown
+            }
+            if (!isDirectOrUnknown) {
+                applyParsedUtterance(localParsed, sttLanguageCode, displayTranscript = message)
+                val summary = localParsed.formattedResponse.ifBlank { "Executed locally on device." }
+                thread.messages += ChatEntry("assistant", summary)
+                saveChatHistory()
+                renderChatMessages()
+                return
+            }
+            val reply = if (localParsed.intent is LokaIntent.Unknown &&
+                activeAiProviderSettings().provider != AiProvider.ON_DEVICE &&
+                !hasRemoteAi
+            ) {
+                org.loka.lite.speech.AssistantReplyStrings.forLanguage(selectedAssistantLanguage).apiKeyMissing
+            } else {
+                localParsed.formattedResponse
+            }
+            thread.messages += ChatEntry("assistant", reply)
+            saveChatHistory()
+            renderChatMessages()
+            if (fromVoice) {
+                voiceResponder.speak(
+                    reply,
+                    localParsed.languageMix,
+                    isOnline = false,
+                    sttLanguageCode = selectedAssistantLanguage.code
+                )
+            }
             return
         }
         chatInputEdit.setText("")
@@ -3432,6 +3483,7 @@ class MainActivity : Activity() {
     private fun updateConnectivity(online: Boolean? = null) {
         runOnUiThread {
             isOnline = online ?: hasInternetConnection()
+            updateApiKeyButtonLabel()
             renderState()
         }
     }

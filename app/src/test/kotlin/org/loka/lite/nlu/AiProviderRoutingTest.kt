@@ -53,13 +53,14 @@ class AiProviderRoutingTest {
     }
 
     @Test
-    fun geminiExtractsCandidateText() {
+    fun geminiExtractsCandidateTextAndSkipsThoughtParts() {
         val body = """
             {
               "candidates": [
                 {
                   "content": {
                     "parts": [
+                      { "thought": true, "text": "thinking..." },
                       { "text": "{\"status\":\"DONE\",\"reason\":\"ok\"}" }
                     ]
                   }
@@ -68,6 +69,10 @@ class AiProviderRoutingTest {
             }
         """.trimIndent()
         assertEquals("{\"status\":\"DONE\",\"reason\":\"ok\"}", GeminiNluClient.extractTextFromCandidate(body))
+        assertEquals(
+            "{\"ok\":true}",
+            GeminiNluClient.stripJsonFences("```json\n{\"ok\":true}\n```")
+        )
     }
 
     @Test(expected = IllegalStateException::class)

@@ -56,8 +56,13 @@ class GeminiSpeechClient(
                     "generationConfig",
                     JSONObject()
                         .put("temperature", 0.0)
-                        .put("maxOutputTokens", 300)
+                        .put("maxOutputTokens", 500)
                         .put("responseMimeType", "application/json")
+                        .apply {
+                            if (model.contains("2.5") || model.contains("gemini-3")) {
+                                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                            }
+                        }
                 )
 
             val endpoint = "${AiProvider.GEMINI.endpoint}/$model:generateContent"
@@ -79,13 +84,9 @@ class GeminiSpeechClient(
                     val err = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                     throw IOException("Gemini STT failed ($status): ${err.take(180)}")
                 }
-                val content = JSONObject(body)
-                    .getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text")
+                val content = org.loka.lite.nlu.GeminiNluClient.stripJsonFences(
+                    org.loka.lite.nlu.GeminiNluClient.extractTextFromCandidate(body)
+                )
                 val parsed = JSONObject(content)
                 SarvamSttResult(
                     transcript = parsed.optString("transcript").trim(),

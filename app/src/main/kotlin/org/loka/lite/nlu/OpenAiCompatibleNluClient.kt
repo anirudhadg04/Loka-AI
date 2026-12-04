@@ -47,7 +47,12 @@ class OpenAiCompatibleNluClient(
                     )
             )
         val response = postChatCompletion(payload, 12_000, 25_000, "$providerLabel NLU")
-        return SarvamNluResponseParser.parseCompletion(response)
+        val content = JSONObject(response)
+            .getJSONArray("choices")
+            .getJSONObject(0)
+            .getJSONObject("message")
+            .getString("content")
+        return SarvamNluResponseParser.parseContract(GeminiNluClient.stripJsonFences(content))
     }
 
     fun chat(history: List<Pair<String, String>>, userMessage: String, localDateTime: String): String {
@@ -99,10 +104,28 @@ class OpenAiCompatibleNluClient(
             .getJSONObject(0)
             .getJSONObject("message")
             .getString("content")
-        return SarvamNluClient.parseUiStepPlan(content, snapshot)
+        return SarvamNluClient.parseUiStepPlan(GeminiNluClient.stripJsonFences(content), snapshot)
     }
 
     private fun postChatCompletion(
+        payload: JSONObject,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        label: String
+    ): String {
+        return try {
+            executeChatPost(payload, connectTimeoutMs, readTimeoutMs, label)
+        } catch (err: IOException) {
+            if (payload.has("response_format") && err.message?.contains("(400)") == true) {
+                val retryPayload = JSONObject(payload.toString()).apply { remove("response_format") }
+                executeChatPost(retryPayload, connectTimeoutMs, readTimeoutMs, label)
+            } else {
+                throw err
+            }
+        }
+    }
+
+    private fun executeChatPost(
         payload: JSONObject,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
